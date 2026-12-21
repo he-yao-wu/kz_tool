@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup>
+    <Filter Include="源文件">
+      <UniqueIdentifier>{4FC737F1-C7A5-4376-A066-2A32D752A2FF}</UniqueIdentifier>
+      <Extensions>cpp;c;cc;cxx;def;odl;idl;hpj;bat;asm;asmx</Extensions>
+    </Filter>
+    <Filter Include="头文件">
+      <UniqueIdentifier>{93995380-89BD-4b04-88EB-625FBE52EBFB}</UniqueIdentifier>
+      <Extensions>h;hpp;hxx;hm;inl;inc;xsd</Extensions>
+    </Filter>
+    <Filter Include="资源文件">
+      <UniqueIdentifier>{67DA6AB6-F800-4c08-8B7A-83BB121AAD01}</UniqueIdentifier>
+      <Extensions>rc;ico;cur;bmp;dlg;rc2;rct;bin;rgs;gif;jpg;jpeg;jpe;resx;tiff;tif;png;wav;mfcribbon-ms</Extensions>
+    </Filter>
+    <Filter Include="协议与加密">
+      <UniqueIdentifier>{1A2B3C4D-5E6F-4789-A012-3456789ABCDE}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="zlib">
+      <UniqueIdentifier>{9F8E7D6C-5B4A-4321-B098-7654321FEDC0}</UniqueIdentifier>
+    </Filter>
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="stdafx.h"><Filter>头文件</Filter></ClInclude>
+    <ClInclude Include="targetver.h"><Filter>头文件</Filter></ClInclude>
+    <ClInclude Include="Resource.h"><Filter>头文件</Filter></ClInclude>
+    <ClInclude Include="KzBatchLogin.h"><Filter>头文件</Filter></ClInclude>
+    <ClInclude Include="KzBatchLoginDlg.h"><Filter>头文件</Filter></ClInclude>
+    <ClInclude Include="AccountEditDlg.h"><Filter>头文件</Filter></ClInclude>
+    <ClInclude Include="AccountModel.h"><Filter>头文件</Filter></ClInclude>
+    <ClInclude Include="ConfigManager.h"><Filter>头文件</Filter></ClInclude>
+    <ClInclude Include="GameWindowFinder.h"><Filter>头文件</Filter></ClInclude>
+    <ClInclude Include="ILoginExecutor.h"><Filter>头文件</Filter></ClInclude>
+    <ClInclude Include="CustomLoginExecutor.h"><Filter>头文件</Filter></ClInclude>
+    <ClInclude Include="BatchLoginScheduler.h"><Filter>头文件</Filter></ClInclude>
+    <ClInclude Include="KzProtocolClient.h"><Filter>协议与加密</Filter></ClInclude>
+    <ClInclude Include="NetProto\Blowfish.h"><Filter>协议与加密</Filter></ClInclude>
+    <ClInclude Include="NetProto\Encrypt.h"><Filter>协议与加密</Filter></ClInclude>
+    <ClInclude Include="NetProto\Rijndael.h"><Filter>协议与加密</Filter></ClInclude>
+    <ClInclude Include="NetProto\XOR256.h"><Filter>协议与加密</Filter></ClInclude>
+    <ClInclude Include="zlib\crc32.h"><Filter>zlib</Filter></ClInclude>
+    <ClInclude Include="zlib\inffast.h"><Filter>zlib</Filter></ClInclude>
+    <ClInclude Include="zlib\inffixed.h"><Filter>zlib</Filter></ClInclude>
+    <ClInclude Include="zlib\inflate.h"><Filter>zlib</Filter></ClInclude>
+    <ClInclude Include="zlib\inftrees.h"><Filter>zlib</Filter></ClInclude>
+    <ClInclude Include="zlib\zconf.h"><Filter>zlib</Filter></ClInclude>
+    <ClInclude Include="zlib\zlib.h"><Filter>zlib</Filter></ClInclude>
+    <ClInclude Include="zlib\zutil.h"><Filter>zlib</Filter></ClInclude>
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="stdafx.cpp"><Filter>源文件</Filter></ClCompile>
+    <ClCompile Include="KzBatchLogin.cpp"><Filter>源文件</Filter></ClCompile>
+    <ClCompile Include="KzBatchLoginDlg.cpp"><Filter>源文件</Filter></ClCompile>
+    <ClCompile Include="AccountEditDlg.cpp"><Filter>源文件</Filter></ClCompile>
+    <ClCompile Include="ConfigManager.cpp"><Filter>源文件</Filter></ClCompile>
+    <ClCompile Include="GameWindowFinder.cpp"><Filter>源文件</Filter></ClCompile>
+    <ClCompile Include="CustomLoginExecutor.cpp"><Filter>源文件</Filter></ClCompile>
+    <ClCompile Include="BatchLoginScheduler.cpp"><Filter>源文件</Filter></ClCompile>
+    <ClCompile Include="KzProtocolClient.cpp"><Filter>协议与加密</Filter></ClCompile>
+    <ClCompile Include="NetProto\BlowFish.cpp"><Filter>协议与加密</Filter></ClCompile>
+    <ClCompile Include="NetProto\Encrypt.cpp"><Filter>协议与加密</Filter></ClCompile>
+    <ClCompile Include="NetProto\Rijndael.cpp"><Filter>协议与加密</Filter></ClCompile>
+    <ClCompile Include="zlib\adler32.c"><Filter>zlib</Filter></ClCompile>
+    <ClCompile Include="zlib\crc32.c"><Filter>zlib</Filter></ClCompile>
+    <ClCompile Include="zlib\inffast.c"><Filter>zlib</Filter></ClCompile>
+    <ClCompile Include="zlib\inflate.c"><Filter>zlib</Filter></ClCompile>
+    <ClCompile Include="zlib\inftrees.c"><Filter>zlib</Filter></ClCompile>
+    <ClCompile Include="zlib\uncompr.c"><Filter>zlib</Filter></ClCompile>
+    <ClCompile Include="zlib\zutil.c"><Filter>zlib</Filter></ClCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <ResourceCompile Include="KzBatchLogin.rc"><Filter>资源文件</Filter></ResourceCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="res\KzBatchLogin.ico"><Filter>资源文件</Filter></None>
+    <None Include="res\KzBatchLogin.rc2"><Filter>资源文件</Filter></None>
+  </ItemGroup>
+</Project>

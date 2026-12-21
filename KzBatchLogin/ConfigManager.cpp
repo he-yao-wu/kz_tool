@@ -1,0 +1,417 @@
+﻿#include "stdafx.h"
+#include "ConfigManager.h"
+
+CString ConfigManager::GetAppDirectory()
+{
+    TCHAR szPath[MAX_PATH] = { 0 };
+    DWORD len = ::GetModuleFileName(NULL, szPath, MAX_PATH);
+    if (len == 0 || len >= MAX_PATH)
+    {
+        return _T(".");
+    }
+    CString path(szPath);
+    int pos = path.ReverseFind(_T('\\'));
+    if (pos != -1)
+    {
+        path = path.Left(pos);
+    }
+    return path;
+}
+
+CString ConfigManager::GetDefaultConfigPath()
+{
+    return GetAppDirectory() + _T("\\config.ini");
+}
+
+CString ConfigManager::GetDefaultAccountsPath()
+{
+    return GetAppDirectory() + _T("\\accounts.csv");
+}
+
+bool ConfigManager::LoadAppConfig(AppConfig& outConfig, const CString& iniPath)
+{
+    CString path = iniPath.IsEmpty() ? GetDefaultConfigPath() : iniPath;
+
+    TCHAR buf[512] = { 0 };
+    ::GetPrivateProfileString(_T("Server"), _T("SelectServerIp"), _T("192.168.101.105"), buf, _countof(buf), path);
+    outConfig.selectServerIp = buf;
+
+    outConfig.selectServerPort = ::GetPrivateProfileInt(_T("Server"), _T("SelectServerPort"), 10003, path);
+    if (outConfig.selectServerPort <= 0 || outConfig.selectServerPort > 65535)
+    {
+        outConfig.selectServerPort = 10003;
+    }
+
+    ::GetPrivateProfileString(_T("Server"), _T("GameServerIp"), _T("192.168.101.105"), buf, _countof(buf), path);
+    outConfig.gameServerIp = buf;
+
+    outConfig.gameServerPort = ::GetPrivateProfileInt(_T("Server"), _T("GameServerPort"), 10002, path);
+    if (outConfig.gameServerPort <= 0 || outConfig.gameServerPort > 65535)
+    {
+        outConfig.gameServerPort = 10002;
+    }
+
+    ::GetPrivateProfileString(_T("Server"), _T("PlateName"), _T("官方"), buf, _countof(buf), path);
+    outConfig.plateName = buf;
+
+    ::GetPrivateProfileString(_T("Server"), _T("ClientVersion"), _T(""), buf, _countof(buf), path);
+    outConfig.clientVersion = buf;
+
+    outConfig.loginIntervalMs = ::GetPrivateProfileInt(_T("General"), _T("LoginIntervalMs"), 1500, path);
+    if (outConfig.loginIntervalMs < 0)
+    {
+        outConfig.loginIntervalMs = 0;
+    }
+
+    outConfig.stepTimeoutMs = ::GetPrivateProfileInt(_T("General"), _T("StepTimeoutMs"), 15000, path);
+    if (outConfig.stepTimeoutMs < 1000)
+    {
+        outConfig.stepTimeoutMs = 1000;
+    }
+
+    outConfig.maxConcurrency = ::GetPrivateProfileInt(_T("General"), _T("MaxConcurrency"), 2, path);
+    if (outConfig.maxConcurrency < 1)
+    {
+        outConfig.maxConcurrency = 1;
+    }
+    if (outConfig.maxConcurrency > 32)
+    {
+        outConfig.maxConcurrency = 32;
+    }
+
+    outConfig.keepOnline   = (::GetPrivateProfileInt(_T("General"), _T("KeepOnline"), 1, path) != 0);
+    outConfig.showPassword = (::GetPrivateProfileInt(_T("General"), _T("ShowPassword"), 0, path) != 0);
+    return true;
+}
+
+bool ConfigManager::SaveAppConfig(const AppConfig& config, const CString& iniPath)
+{
+    CString path = iniPath.IsEmpty() ? GetDefaultConfigPath() : iniPath;
+    CString strVal;
+
+    ::WritePrivateProfileString(_T("Server"), _T("SelectServerIp"), config.selectServerIp, path);
+    strVal.Format(_T("%d"), config.selectServerPort);
+    ::WritePrivateProfileString(_T("Server"), _T("SelectServerPort"), strVal, path);
+
+    ::WritePrivateProfileString(_T("Server"), _T("GameServerIp"), config.gameServerIp, path);
+    strVal.Format(_T("%d"), config.gameServerPort);
+    ::WritePrivateProfileString(_T("Server"), _T("GameServerPort"), strVal, path);
+
+    ::WritePrivateProfileString(_T("Server"), _T("PlateName"), config.plateName, path);
+    ::WritePrivateProfileString(_T("Server"), _T("ClientVersion"), config.clientVersion, path);
+
+    strVal.Format(_T("%d"), config.loginIntervalMs);
+    ::WritePrivateProfileString(_T("General"), _T("LoginIntervalMs"), strVal, path);
+
+    strVal.Format(_T("%d"), config.stepTimeoutMs);
+    ::WritePrivateProfileString(_T("General"), _T("StepTimeoutMs"), strVal, path);
+
+    strVal.Format(_T("%d"), config.maxConcurrency);
+    ::WritePrivateProfileString(_T("General"), _T("MaxConcurrency"), strVal, path);
+
+    strVal.Format(_T("%d"), config.keepOnline ? 1 : 0);
+    ::WritePrivateProfileString(_T("General"), _T("KeepOnline"), strVal, path);
+
+    strVal.Format(_T("%d"), config.showPassword ? 1 : 0);
+    ::WritePrivateProfileString(_T("General"), _T("ShowPassword"), strVal, path);
+
+    return true;
+}
+
+CString ConfigManager::EscapeCsvField(const CString& field)
+{
+    bool needQuote = (field.Find(_T(',')) != -1 || field.Find(_T('"')) != -1 ||
+                      field.Find(_T('\r')) != -1 || field.Find(_T('\n')) != -1);
+    if (!needQuote)
+    {
+        return field;
+    }
+
+    CString escaped = field;
+    escaped.Replace(_T("\""), _T("\"\""));
+    return _T("\"") + escaped + _T("\"");
+}
+
+void ConfigManager::ParseDelimitedLine(const CString& line, std::vector<CString>& outFields)
+{
+    outFields.clear();
+    if (line.IsEmpty())
+    {
+        return;
+    }
+
+    TCHAR delimiter = _T(',');
+    if (line.Find(_T(',')) == -1)
+    {
+        if (line.Find(_T('\t')) != -1)
+        {
+            delimiter = _T('\t');
+        }
+        else if (line.Find(_T('|')) != -1)
+        {
+            delimiter = _T('|');
+        }
+    }
+
+    CString current;
+    bool inQuotes = false;
+    int len = line.GetLength();
+    for (int i = 0; i < len; ++i)
+    {
+        TCHAR ch = line[i];
+        if (ch == _T('"'))
+        {
+            if (inQuotes && i + 1 < len && line[i + 1] == _T('"'))
+            {
+                current += _T('"');
+                ++i;
+            }
+            else
+            {
+                inQuotes = !inQuotes;
+            }
+        }
+        else if (ch == delimiter && !inQuotes)
+        {
+            outFields.push_back(current);
+            current.Empty();
+        }
+        else
+        {
+            current += ch;
+        }
+    }
+    outFields.push_back(current);
+}
+
+bool ConfigManager::ReadFileAsUnicodeText(const CString& filePath, CString& outText)
+{
+    outText.Empty();
+
+    HANDLE hFile = ::CreateFile(filePath, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (hFile == INVALID_HANDLE_VALUE)
+    {
+        return false;
+    }
+
+    DWORD fileSize = ::GetFileSize(hFile, NULL);
+    if (fileSize == INVALID_FILE_SIZE || fileSize == 0)
+    {
+        ::CloseHandle(hFile);
+        return (fileSize == 0);
+    }
+
+    std::vector<BYTE> buffer(fileSize + 2, 0);
+    DWORD bytesRead = 0;
+    BOOL ok = ::ReadFile(hFile, &buffer[0], fileSize, &bytesRead, NULL);
+    ::CloseHandle(hFile);
+
+    if (!ok || bytesRead == 0)
+    {
+        return false;
+    }
+
+    if (bytesRead >= 2 && buffer[0] == 0xFF && buffer[1] == 0xFE)
+    {
+        const wchar_t* pWide = reinterpret_cast<const wchar_t*>(&buffer[2]);
+        int wcharCount = static_cast<int>((bytesRead - 2) / sizeof(wchar_t));
+        outText = CString(pWide, wcharCount);
+        return true;
+    }
+
+    int offset = 0;
+    UINT codePage = CP_UTF8;
+    DWORD flags = MB_ERR_INVALID_CHARS;
+    if (bytesRead >= 3 && buffer[0] == 0xEF && buffer[1] == 0xBB && buffer[2] == 0xBF)
+    {
+        offset = 3;
+        flags = 0;
+    }
+
+    const char* pAnsi = reinterpret_cast<const char*>(&buffer[offset]);
+    int byteCount = static_cast<int>(bytesRead) - offset;
+
+    int needed = ::MultiByteToWideChar(codePage, flags, pAnsi, byteCount, NULL, 0);
+    if (needed == 0 && offset == 0)
+    {
+        codePage = CP_ACP;
+        flags = 0;
+        needed = ::MultiByteToWideChar(codePage, flags, pAnsi, byteCount, NULL, 0);
+    }
+
+    if (needed > 0)
+    {
+        LPTSTR pDest = outText.GetBuffer(needed + 1);
+        ::MultiByteToWideChar(codePage, flags, pAnsi, byteCount, pDest, needed);
+        pDest[needed] = _T('\0');
+        outText.ReleaseBuffer(needed);
+    }
+
+    return true;
+}
+
+bool ConfigManager::WriteUnicodeTextAsUtf8(const CString& filePath, const CString& text)
+{
+    HANDLE hFile = ::CreateFile(filePath, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (hFile == INVALID_HANDLE_VALUE)
+    {
+        return false;
+    }
+
+    const BYTE bom[3] = { 0xEF, 0xBB, 0xBF };
+    DWORD written = 0;
+    ::WriteFile(hFile, bom, sizeof(bom), &written, NULL);
+
+    if (!text.IsEmpty())
+    {
+        int utf8Len = ::WideCharToMultiByte(CP_UTF8, 0, text, text.GetLength(), NULL, 0, NULL, NULL);
+        if (utf8Len > 0)
+        {
+            std::vector<char> utf8Buf(utf8Len);
+            ::WideCharToMultiByte(CP_UTF8, 0, text, text.GetLength(), &utf8Buf[0], utf8Len, NULL, NULL);
+            ::WriteFile(hFile, &utf8Buf[0], static_cast<DWORD>(utf8Len), &written, NULL);
+        }
+    }
+
+    ::CloseHandle(hFile);
+    return true;
+}
+
+bool ConfigManager::LoadAccounts(std::vector<AccountItem>& outAccounts, const CString& filePath)
+{
+    outAccounts.clear();
+    CString path = filePath.IsEmpty() ? GetDefaultAccountsPath() : filePath;
+
+    int addedCount = 0;
+    int nextId = 1;
+    return ImportAccountsFromText(path, outAccounts, addedCount, nextId);
+}
+
+bool ConfigManager::SaveAccounts(const std::vector<AccountItem>& accounts, const CString& filePath)
+{
+    CString path = filePath.IsEmpty() ? GetDefaultAccountsPath() : filePath;
+    return ExportAccountsToText(path, accounts);
+}
+
+bool ConfigManager::ImportAccountsFromText(const CString& filePath, std::vector<AccountItem>& inOutAccounts, int& outAddedCount, int& nextId)
+{
+    outAddedCount = 0;
+
+    CString content;
+    if (!ReadFileAsUnicodeText(filePath, content))
+    {
+        return false;
+    }
+
+    int start = 0;
+    int totalLen = content.GetLength();
+    bool isFirstLine = true;
+
+    while (start < totalLen)
+    {
+        int lineEnd = content.Find(_T('\n'), start);
+        if (lineEnd == -1)
+        {
+            lineEnd = totalLen;
+        }
+
+        CString line = content.Mid(start, lineEnd - start);
+        start = lineEnd + 1;
+
+        line.Trim(_T("\r\n "));
+        if (line.IsEmpty() || line[0] == _T('#') || line[0] == _T(';'))
+        {
+            continue;
+        }
+
+        std::vector<CString> fields;
+        ParseDelimitedLine(line, fields);
+
+        if (isFirstLine && !fields.empty())
+        {
+            isFirstLine = false;
+            CString first = fields[0];
+            first.Trim();
+            if (first.CompareNoCase(_T("启用")) == 0 ||
+                first.CompareNoCase(_T("enabled")) == 0 ||
+                first.CompareNoCase(_T("账号")) == 0 ||
+                first.CompareNoCase(_T("account")) == 0)
+            {
+                continue;
+            }
+        }
+        else
+        {
+            isFirstLine = false;
+        }
+
+        if (fields.size() < 3)
+        {
+            continue;
+        }
+
+        AccountItem item;
+        item.id = nextId++;
+
+        CString col0 = fields[0];
+        col0.Trim();
+        bool hasEnabledCol = (fields.size() >= 4 && (col0 == _T("0") || col0 == _T("1")));
+
+        if (hasEnabledCol)
+        {
+            item.enabled  = (col0 != _T("0"));
+            item.account  = fields[1];
+            item.password = fields[2];
+            item.roleName = fields[3];
+            if (fields.size() >= 5)
+            {
+                item.remark = fields[4];
+            }
+        }
+        else
+        {
+            item.enabled  = true;
+            item.account  = fields[0];
+            item.password = fields[1];
+            item.roleName = fields[2];
+            if (fields.size() >= 4)
+            {
+                item.remark = fields[3];
+            }
+        }
+
+        item.account.Trim();
+        item.password.Trim();
+        item.roleName.Trim();
+        item.remark.Trim();
+
+        if (item.account.IsEmpty())
+        {
+            continue;
+        }
+
+        inOutAccounts.push_back(item);
+        ++outAddedCount;
+    }
+
+    return true;
+}
+
+bool ConfigManager::ExportAccountsToText(const CString& filePath, const std::vector<AccountItem>& accounts)
+{
+    CString text = _T("启用,账号,密码,角色名,备注\r\n");
+    for (size_t i = 0; i < accounts.size(); ++i)
+    {
+        const AccountItem& item = accounts[i];
+        CString line;
+        line.Format(_T("%d,%s,%s,%s,%s\r\n"),
+            item.enabled ? 1 : 0,
+            static_cast<LPCTSTR>(EscapeCsvField(item.account)),
+            static_cast<LPCTSTR>(EscapeCsvField(item.password)),
+            static_cast<LPCTSTR>(EscapeCsvField(item.roleName)),
+            static_cast<LPCTSTR>(EscapeCsvField(item.remark)));
+        text += line;
+    }
+
+    return WriteUnicodeTextAsUtf8(filePath, text);
+}
