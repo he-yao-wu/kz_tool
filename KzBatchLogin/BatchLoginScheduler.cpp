@@ -61,7 +61,7 @@ bool BatchLoginScheduler::StartBatch(
 
     if (config.gameServerIp.IsEmpty() || config.gameServerPort <= 0)
     {
-        outErrMsg = _T("请先配置正确的游戏服务器 IP 和端口。");
+        outErrMsg = _T("请先在区服列表中选择目标服务器。");
         return false;
     }
 
@@ -228,10 +228,10 @@ unsigned __stdcall BatchLoginScheduler::SessionThreadProc(void* pParam)
 
 void BatchLoginScheduler::RunCoordinator()
 {
+    CString serverLabel = m_config.gameServerName.IsEmpty() ? _T("目标服务器") : m_config.gameServerName;
     CString startLog;
-    startLog.Format(_T("=== 开始批量协议登录：目标 %s:%d，账号数 %d，登录并发 %d，间隔 %d ms，保持在线=%s ==="),
-        static_cast<LPCTSTR>(m_config.gameServerIp),
-        m_config.gameServerPort,
+    startLog.Format(_T("=== 开始批量协议登录：目标 [%s]，账号数 %d，并发 %d，间隔 %d ms，保持在线=%s ==="),
+        static_cast<LPCTSTR>(serverLabel),
         static_cast<int>(m_totalCount),
         m_config.maxConcurrency,
         m_config.loginIntervalMs,
@@ -282,8 +282,7 @@ void BatchLoginScheduler::RunSession(SessionEntry* pEntry)
     ctx.pLocalCancel  = &pEntry->localCancelFlag;
     ctx.pCallback     = this;
 
-    CString serverAddr;
-    serverAddr.Format(_T("%s:%d"), static_cast<LPCTSTR>(m_config.gameServerIp), m_config.gameServerPort);
+    CString serverAddr = m_config.gameServerName.IsEmpty() ? _T("目标服务器") : m_config.gameServerName;
 
     // 1. 获取登录并发许可（可随时响应取消）
     bool acquiredSemaphore = false;

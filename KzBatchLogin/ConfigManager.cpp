@@ -1,5 +1,6 @@
 ﻿#include "stdafx.h"
 #include "ConfigManager.h"
+#include "ToolAuthClient.h"
 
 CString ConfigManager::GetAppDirectory()
 {
@@ -33,26 +34,16 @@ bool ConfigManager::LoadAppConfig(AppConfig& outConfig, const CString& iniPath)
     CString path = iniPath.IsEmpty() ? GetDefaultConfigPath() : iniPath;
 
     TCHAR buf[512] = { 0 };
-    ::GetPrivateProfileString(_T("Server"), _T("SelectServerIp"), _T("192.168.101.105"), buf, _countof(buf), path);
-    outConfig.selectServerIp = buf;
+    // 选服 IP 与端口固定使用程序内置常量，不暴露在界面也不依赖外部配置文件
+    outConfig.selectServerIp   = DEFAULT_SELECT_SERVER_IP;
+    outConfig.selectServerPort = DEFAULT_SELECT_SERVER_PORT;
 
-    outConfig.selectServerPort = ::GetPrivateProfileInt(_T("Server"), _T("SelectServerPort"), 10003, path);
-    if (outConfig.selectServerPort <= 0 || outConfig.selectServerPort > 65535)
-    {
-        outConfig.selectServerPort = 10003;
-    }
+    ::GetPrivateProfileString(_T("Server"), _T("GameServerName"), _T(""), buf, _countof(buf), path);
+    outConfig.gameServerName = buf;
 
-    ::GetPrivateProfileString(_T("Server"), _T("GameServerIp"), _T("192.168.101.105"), buf, _countof(buf), path);
-    outConfig.gameServerIp = buf;
-
-    outConfig.gameServerPort = ::GetPrivateProfileInt(_T("Server"), _T("GameServerPort"), 10002, path);
-    if (outConfig.gameServerPort <= 0 || outConfig.gameServerPort > 65535)
-    {
-        outConfig.gameServerPort = 10002;
-    }
-
-    ::GetPrivateProfileString(_T("Server"), _T("PlateName"), _T("官方"), buf, _countof(buf), path);
-    outConfig.plateName = buf;
+    outConfig.gameServerIp.Empty();
+    outConfig.gameServerPort = 10002;
+    outConfig.plateName      = _T("官方");
 
     ::GetPrivateProfileString(_T("Server"), _T("ClientVersion"), _T(""), buf, _countof(buf), path);
     outConfig.clientVersion = buf;
@@ -89,15 +80,7 @@ bool ConfigManager::SaveAppConfig(const AppConfig& config, const CString& iniPat
     CString path = iniPath.IsEmpty() ? GetDefaultConfigPath() : iniPath;
     CString strVal;
 
-    ::WritePrivateProfileString(_T("Server"), _T("SelectServerIp"), config.selectServerIp, path);
-    strVal.Format(_T("%d"), config.selectServerPort);
-    ::WritePrivateProfileString(_T("Server"), _T("SelectServerPort"), strVal, path);
-
-    ::WritePrivateProfileString(_T("Server"), _T("GameServerIp"), config.gameServerIp, path);
-    strVal.Format(_T("%d"), config.gameServerPort);
-    ::WritePrivateProfileString(_T("Server"), _T("GameServerPort"), strVal, path);
-
-    ::WritePrivateProfileString(_T("Server"), _T("PlateName"), config.plateName, path);
+    ::WritePrivateProfileString(_T("Server"), _T("GameServerName"), config.gameServerName, path);
     ::WritePrivateProfileString(_T("Server"), _T("ClientVersion"), config.clientVersion, path);
 
     strVal.Format(_T("%d"), config.loginIntervalMs);
@@ -115,6 +98,30 @@ bool ConfigManager::SaveAppConfig(const AppConfig& config, const CString& iniPat
     strVal.Format(_T("%d"), config.showPassword ? 1 : 0);
     ::WritePrivateProfileString(_T("General"), _T("ShowPassword"), strVal, path);
 
+    return true;
+}
+
+bool ConfigManager::LoadAuthSettings(CString& outServerUrl, CString& outLastAccount, bool& outRemember, const CString& iniPath)
+{
+    CString path = iniPath.IsEmpty() ? GetDefaultConfigPath() : iniPath;
+    TCHAR buf[512] = { 0 };
+
+    ::GetPrivateProfileString(_T("Auth"), _T("ServerUrl"), DEFAULT_AUTH_SERVER_URL, buf, _countof(buf), path);
+    outServerUrl = buf;
+
+    ::GetPrivateProfileString(_T("Auth"), _T("LastAccount"), _T(""), buf, _countof(buf), path);
+    outLastAccount = buf;
+
+    outRemember = (::GetPrivateProfileInt(_T("Auth"), _T("Remember"), 1, path) != 0);
+    return true;
+}
+
+bool ConfigManager::SaveAuthSettings(const CString& serverUrl, const CString& lastAccount, bool remember, const CString& iniPath)
+{
+    CString path = iniPath.IsEmpty() ? GetDefaultConfigPath() : iniPath;
+    ::WritePrivateProfileString(_T("Auth"), _T("ServerUrl"), serverUrl, path);
+    ::WritePrivateProfileString(_T("Auth"), _T("LastAccount"), remember ? lastAccount : _T(""), path);
+    ::WritePrivateProfileString(_T("Auth"), _T("Remember"), remember ? _T("1") : _T("0"), path);
     return true;
 }
 

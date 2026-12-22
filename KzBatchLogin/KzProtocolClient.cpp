@@ -1060,7 +1060,7 @@ bool KzProtocolClient::LoginAccount(
 
     if (statusTok != "OK")
     {
-        outErrMsg = _T("账号登录失败: ") + GbkToWide(rest);
+        outErrMsg = statusTok.empty() ? _T("账号登录失败") : GbkToWide(statusTok);
         return false;
     }
 
@@ -1092,7 +1092,7 @@ bool KzProtocolClient::QueryAccountChars(
     statusTok = GetFirstToken(rest, charsPart);
     if (statusTok != "OK")
     {
-        outErrMsg = _T("查询角色列表失败: ") + GbkToWide(rest);
+        outErrMsg = statusTok.empty() ? _T("查询角色列表失败") : GbkToWide(statusTok);
         return false;
     }
 
@@ -1147,7 +1147,20 @@ bool KzProtocolClient::SelectRole(
 
     if (statusTok != "OK")
     {
-        outErrMsg = _T("选择角色失败: ") + GbkToWide(rest);
+        if (statusTok == "Error")
+        {
+            std::string detailRest;
+            std::string detailTok = GetFirstToken(rest2, detailRest);
+            outErrMsg = detailTok.empty() ? _T("选择角色失败") : GbkToWide(detailTok);
+        }
+        else if (statusTok == "False" || statusTok.empty())
+        {
+            outErrMsg = _T("选择角色失败");
+        }
+        else
+        {
+            outErrMsg = GbkToWide(statusTok);
+        }
         return false;
     }
 
@@ -1178,7 +1191,20 @@ bool KzProtocolClient::EnterGame(
 
     if (statusTok != "OK")
     {
-        outErrMsg = _T("进入游戏失败: ") + GbkToWide(rest);
+        if (statusTok == "Error")
+        {
+            std::string detailRest;
+            std::string detailTok = GetFirstToken(rest2, detailRest);
+            outErrMsg = detailTok.empty() ? _T("进入游戏失败") : GbkToWide(detailTok);
+        }
+        else if (statusTok.empty())
+        {
+            outErrMsg = _T("进入游戏失败");
+        }
+        else
+        {
+            outErrMsg = GbkToWide(statusTok);
+        }
         return false;
     }
 

@@ -14,11 +14,11 @@ bool CustomLoginExecutor::ConnectAndInit(const LoginContext& ctx, int& outLinkId
 {
     outLinkId = 0;
 
+    CString serverLabel = ctx.config.gameServerName.IsEmpty() ? _T("目标服务器") : ctx.config.gameServerName;
     CString logMsg;
-    logMsg.Format(_T("[%s] 正在连接游戏服务器 %s:%d 并进行密钥握手..."),
+    logMsg.Format(_T("[%s] 正在连接服务器 [%s] 并进行密钥握手..."),
         static_cast<LPCTSTR>(ctx.account.account),
-        static_cast<LPCTSTR>(ctx.config.gameServerIp),
-        ctx.config.gameServerPort);
+        static_cast<LPCTSTR>(serverLabel));
     ctx.Log(logMsg);
 
     if (!m_client.ConnectAndHandshake(
@@ -60,9 +60,8 @@ bool CustomLoginExecutor::ConnectAndInit(const LoginContext& ctx, int& outLinkId
 bool CustomLoginExecutor::SubmitAccountPassword(const LoginContext& ctx, CString& outErrMsg)
 {
     CString logMsg;
-    logMsg.Format(_T("[%s] 正在提交账号密码登录（渠道=%s）..."),
-        static_cast<LPCTSTR>(ctx.account.account),
-        static_cast<LPCTSTR>(ctx.config.plateName));
+    logMsg.Format(_T("[%s] 正在提交账号密码登录..."),
+        static_cast<LPCTSTR>(ctx.account.account));
     ctx.Log(logMsg);
 
     if (!m_client.LoginAccount(

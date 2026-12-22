@@ -73,13 +73,18 @@ struct GameWindowInfo
     }
 };
 
+// 内置选服服务器地址（仅保存在程序内存中，界面不展示；如需切换内网/外网只需改此常量）
+#define DEFAULT_SELECT_SERVER_IP    _T("124.251.5.40")
+#define DEFAULT_SELECT_SERVER_PORT  10003
+
 struct AppConfig
 {
-    CString selectServerIp;     // 选服服务器 IP (默认 192.168.101.105)
-    int     selectServerPort;   // 选服服务器端口 (默认 10003)
-    CString gameServerIp;       // 游戏服务器 IP (默认 192.168.101.105)
-    int     gameServerPort;     // 游戏服务器端口 (默认 10002)
-    CString plateName;          // 平台/渠道名 (默认 官方)
+    CString selectServerIp;     // 选服服务器 IP（仅内存保存，界面不展示）
+    int     selectServerPort;   // 选服服务器端口 (内部默认 10003，不在界面展示)
+    CString gameServerName;     // 目标游戏服务器名称（界面展示用）
+    CString gameServerIp;       // 游戏服务器 IP（仅内存保存，用于发包连接）
+    int     gameServerPort;     // 游戏服务器端口（仅内存保存，默认 10002）
+    CString plateName;          // 平台/渠道名（内部固定为 官方）
     CString clientVersion;      // 可选版本号 (留空则跳过版本检查)
 
     int     loginIntervalMs;    // 账号之间启动间隔（毫秒）
@@ -89,9 +94,10 @@ struct AppConfig
     bool    showPassword;       // 列表是否明文显示密码
 
     AppConfig()
-        : selectServerIp(_T("192.168.101.105"))
-        , selectServerPort(10003)
-        , gameServerIp(_T("192.168.101.105"))
+        : selectServerIp(DEFAULT_SELECT_SERVER_IP)
+        , selectServerPort(DEFAULT_SELECT_SERVER_PORT)
+        , gameServerName(_T(""))
+        , gameServerIp(_T(""))
         , gameServerPort(10002)
         , plateName(_T("官方"))
         , clientVersion(_T(""))

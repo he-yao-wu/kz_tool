@@ -33,6 +33,8 @@
     <ClInclude Include="ILoginExecutor.h"><Filter>头文件</Filter></ClInclude>
     <ClInclude Include="CustomLoginExecutor.h"><Filter>头文件</Filter></ClInclude>
     <ClInclude Include="BatchLoginScheduler.h"><Filter>头文件</Filter></ClInclude>
+    <ClInclude Include="ToolAuthClient.h"><Filter>头文件</Filter></ClInclude>
+    <ClInclude Include="ToolLoginDlg.h"><Filter>头文件</Filter></ClInclude>
     <ClInclude Include="KzProtocolClient.h"><Filter>协议与加密</Filter></ClInclude>
     <ClInclude Include="NetProto\Blowfish.h"><Filter>协议与加密</Filter></ClInclude>
     <ClInclude Include="NetProto\Encrypt.h"><Filter>协议与加密</Filter></ClInclude>
@@ -56,6 +58,8 @@
     <ClCompile Include="GameWindowFinder.cpp"><Filter>源文件</Filter></ClCompile>
     <ClCompile Include="CustomLoginExecutor.cpp"><Filter>源文件</Filter></ClCompile>
     <ClCompile Include="BatchLoginScheduler.cpp"><Filter>源文件</Filter></ClCompile>
+    <ClCompile Include="ToolAuthClient.cpp"><Filter>源文件</Filter></ClCompile>
+    <ClCompile Include="ToolLoginDlg.cpp"><Filter>源文件</Filter></ClCompile>
     <ClCompile Include="KzProtocolClient.cpp"><Filter>协议与加密</Filter></ClCompile>
     <ClCompile Include="NetProto\BlowFish.cpp"><Filter>协议与加密</Filter></ClCompile>
     <ClCompile Include="NetProto\Encrypt.cpp"><Filter>协议与加密</Filter></ClCompile>

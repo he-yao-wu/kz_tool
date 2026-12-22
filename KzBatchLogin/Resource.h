@@ -5,16 +5,12 @@
 #define IDR_MAINFRAME                   128
 #define IDD_KZBATCHLOGIN_DIALOG         102
 #define IDD_ACCOUNT_EDIT_DIALOG         103
+#define IDD_TOOL_LOGIN_DIALOG           104
 
 // Main Dialog Controls - Server & Scheduler Config
 #define IDC_GROUP_SERVER                1001
-#define IDC_EDIT_SELECT_IP              1002
-#define IDC_EDIT_SELECT_PORT            1003
-#define IDC_BTN_QUERY_SERVERS           1004
 #define IDC_COMBO_SERVERS               1005
-#define IDC_EDIT_GAME_IP                1006
-#define IDC_EDIT_GAME_PORT              1007
-#define IDC_EDIT_PLATE                  1008
+#define IDC_EDIT_SERVER_NAME            1006
 #define IDC_EDIT_INTERVAL               1009
 #define IDC_EDIT_TIMEOUT                1010
 #define IDC_EDIT_CONCURRENCY            1011
@@ -49,6 +45,13 @@
 #define IDC_EDIT_ACC_ROLENAME           1103
 #define IDC_EDIT_ACC_REMARK             1104
 #define IDC_CHK_ACC_ENABLED             1105
+
+// Tool Login Dialog Controls
+#define IDC_EDIT_AUTH_URL               1201
+#define IDC_EDIT_TOOL_ACCOUNT           1202
+#define IDC_EDIT_TOOL_PASSWORD          1203
+#define IDC_CHK_REMEMBER_ACC            1204
+#define IDC_STATIC_AUTH_STATUS          1205
 
 #ifdef APSTUDIO_INVOKED
 #ifndef APSTUDIO_READONLY_SYMBOLS

@@ -3,13 +3,47 @@
 #include "KzBatchLoginDlg.h"
 #include "AccountEditDlg.h"
 #include "ConfigManager.h"
+#include <process.h>
 
 #ifdef _DEBUG
 #define new DEBUG_NEW
 #endif
 
+#define IDT_AUTH_HEARTBEAT            2001
+#define WM_APP_AUTH_HEARTBEAT_RESULT  (WM_APP + 110)
+#define WM_APP_SERVERS_LOADED         (WM_APP + 111)
+
 namespace
 {
+    struct AuthHeartbeatTask
+    {
+        HWND    notifyHwnd;
+        CString serverUrl;
+        CString token;
+    };
+
+    struct AuthHeartbeatResult
+    {
+        bool            ok;
+        ToolAuthSession session;
+        CString         errMsg;
+    };
+
+    struct QueryServersTask
+    {
+        HWND    notifyHwnd;
+        CString selectIp;
+        int     selectPort;
+    };
+
+    struct QueryServersResult
+    {
+        bool                       ok;
+        CString                    selectIp;
+        std::vector<KzServerEntry> servers;
+        CString                    errMsg;
+    };
+
     enum ListColumnIndex
     {
         COL_INDEX = 0,
@@ -26,6 +60,11 @@ CKzBatchLoginDlg::CKzBatchLoginDlg(CWnd* pParent)
     : CDialog(CKzBatchLoginDlg::IDD, pParent)
     , m_nextAccountId(1)
     , m_updatingList(false)
+    , m_hHeartbeatThread(NULL)
+    , m_heartbeatInFlight(false)
+    , m_heartbeatNetFailCount(0)
+    , m_hServerQueryThread(NULL)
+    , m_serverQueryInFlight(false)
 {
     m_hIcon = AfxGetApp()->LoadIcon(IDR_MAINFRAME);
 }
@@ -45,10 +84,10 @@ void CKzBatchLoginDlg::DoDataExchange(CDataExchange* pDX)
 BEGIN_MESSAGE_MAP(CKzBatchLoginDlg, CDialog)
     ON_WM_PAINT()
     ON_WM_QUERYDRAGICON()
+    ON_WM_TIMER()
     ON_WM_CLOSE()
     ON_WM_DESTROY()
 
-    ON_BN_CLICKED(IDC_BTN_QUERY_SERVERS, &CKzBatchLoginDlg::OnBnClickedQueryServers)
     ON_CBN_SELCHANGE(IDC_COMBO_SERVERS, &CKzBatchLoginDlg::OnCbnSelchangeComboServers)
     ON_BN_CLICKED(IDC_BTN_SAVE_CONFIG, &CKzBatchLoginDlg::OnBnClickedSaveConfig)
     ON_BN_CLICKED(IDC_CHK_SHOW_PWD, &CKzBatchLoginDlg::OnBnClickedShowPwd)
@@ -75,6 +114,8 @@ BEGIN_MESSAGE_MAP(CKzBatchLoginDlg, CDialog)
     ON_MESSAGE(WM_APP_LOG_MESSAGE, &CKzBatchLoginDlg::OnAppLogMessage)
     ON_MESSAGE(WM_APP_STATS_UPDATE, &CKzBatchLoginDlg::OnAppStatsUpdate)
     ON_MESSAGE(WM_APP_BATCH_FINISHED, &CKzBatchLoginDlg::OnAppBatchFinished)
+    ON_MESSAGE(WM_APP_AUTH_HEARTBEAT_RESULT, &CKzBatchLoginDlg::OnAppAuthHeartbeatResult)
+    ON_MESSAGE(WM_APP_SERVERS_LOADED, &CKzBatchLoginDlg::OnAppServersLoaded)
 END_MESSAGE_MAP()
 
 BOOL CKzBatchLoginDlg::OnInitDialog()
@@ -104,8 +145,22 @@ BOOL CKzBatchLoginDlg::OnInitDialog()
     m_scheduler.SetNotifyHwnd(GetSafeHwnd());
     SetRunningStateUI(false);
 
-    AppendLog(_T("已启用《抗战》原生 TCP 协议直连模式（加密握手 + QueryID + Login + QueryAccountChar + SelectChar + EnterGame + 心跳保活）。"));
-    AppendLog(_T("提示：可先点“获取区服”从选服服务器自动拉取游戏服 IP/端口，或直接填写游戏服 IP/端口后点击“开始批量登录”。"));
+    UpdateTitleWithAuthInfo();
+    if (m_authSession.authenticated)
+    {
+        CString authLog;
+        authLog.Format(_T("授权验证通过：账号=%s，到期时间=%s，已累计使用=%s，剩余有效=%s"),
+            static_cast<LPCTSTR>(m_authSession.username),
+            static_cast<LPCTSTR>(m_authSession.expireAt.IsEmpty() ? _T("按累计时长计费") : m_authSession.expireAt),
+            static_cast<LPCTSTR>(ToolAuthClient::FormatDuration(m_authSession.usedSeconds)),
+            static_cast<LPCTSTR>(ToolAuthClient::FormatDuration(m_authSession.remainingSeconds)));
+        AppendLog(authLog);
+
+        SetTimer(IDT_AUTH_HEARTBEAT, 60000, NULL);
+    }
+
+    // 界面显示时自动后台拉取区服列表，无需手动点击按钮
+    StartQueryServersAsync();
 
     return TRUE;
 }
@@ -143,9 +198,277 @@ void CKzBatchLoginDlg::OnClose()
 
 void CKzBatchLoginDlg::OnDestroy()
 {
+    KillTimer(IDT_AUTH_HEARTBEAT);
+    if (m_hServerQueryThread != NULL)
+    {
+        ::WaitForSingleObject(m_hServerQueryThread, 3000);
+        ::CloseHandle(m_hServerQueryThread);
+        m_hServerQueryThread = NULL;
+    }
+    if (m_hHeartbeatThread != NULL)
+    {
+        ::WaitForSingleObject(m_hHeartbeatThread, 3000);
+        ::CloseHandle(m_hHeartbeatThread);
+        m_hHeartbeatThread = NULL;
+    }
+    if (m_authSession.authenticated && !m_authSession.token.IsEmpty())
+    {
+        ToolAuthClient::Logout(m_authSession.serverUrl, m_authSession.token);
+        m_authSession.token.Empty();
+    }
     m_scheduler.StopAndWait();
     DrainPendingAppMessages();
     CDialog::OnDestroy();
+}
+
+void CKzBatchLoginDlg::OnTimer(UINT_PTR nIDEvent)
+{
+    if (nIDEvent == IDT_AUTH_HEARTBEAT)
+    {
+        StartAuthHeartbeatAsync();
+        return;
+    }
+    CDialog::OnTimer(nIDEvent);
+}
+
+void CKzBatchLoginDlg::UpdateTitleWithAuthInfo()
+{
+    if (!m_authSession.authenticated)
+    {
+        SetWindowText(_T("抗战英雄传 - 协议批量登录工具 (MFC)"));
+        return;
+    }
+
+    CString title;
+    title.Format(_T("抗战英雄传 - 协议批量登录工具 [用户:%s | 到期:%s | 剩余:%s]"),
+        static_cast<LPCTSTR>(m_authSession.username),
+        static_cast<LPCTSTR>(m_authSession.expireAt.IsEmpty() ? _T("按时长") : m_authSession.expireAt),
+        static_cast<LPCTSTR>(ToolAuthClient::FormatDuration(m_authSession.remainingSeconds)));
+    SetWindowText(title);
+}
+
+unsigned __stdcall CKzBatchLoginDlg::AuthHeartbeatThreadProc(void* pParam)
+{
+    AuthHeartbeatTask* pTask = reinterpret_cast<AuthHeartbeatTask*>(pParam);
+    if (pTask == NULL)
+    {
+        return 0;
+    }
+
+    AuthHeartbeatResult* pRes = new AuthHeartbeatResult();
+    pRes->session.serverUrl = pTask->serverUrl;
+    pRes->session.token     = pTask->token;
+    pRes->ok = ToolAuthClient::Heartbeat(pTask->serverUrl, pTask->token, pRes->session, pRes->errMsg);
+
+    HWND hWnd = pTask->notifyHwnd;
+    delete pTask;
+
+    if (hWnd == NULL || !::IsWindow(hWnd) ||
+        !::PostMessage(hWnd, WM_APP_AUTH_HEARTBEAT_RESULT, 0, reinterpret_cast<LPARAM>(pRes)))
+    {
+        delete pRes;
+    }
+    return 0;
+}
+
+unsigned __stdcall CKzBatchLoginDlg::QueryServersThreadProc(void* pParam)
+{
+    QueryServersTask* pTask = reinterpret_cast<QueryServersTask*>(pParam);
+    if (pTask == NULL)
+    {
+        return 0;
+    }
+
+    QueryServersResult* pRes = new QueryServersResult();
+    pRes->selectIp = pTask->selectIp;
+    pRes->ok = KzProtocolClient::QueryGameServers(
+        pTask->selectIp,
+        pTask->selectPort,
+        5000,
+        pRes->servers,
+        pRes->errMsg);
+
+    HWND hWnd = pTask->notifyHwnd;
+    delete pTask;
+
+    if (hWnd == NULL || !::IsWindow(hWnd) ||
+        !::PostMessage(hWnd, WM_APP_SERVERS_LOADED, 0, reinterpret_cast<LPARAM>(pRes)))
+    {
+        delete pRes;
+    }
+    return 0;
+}
+
+void CKzBatchLoginDlg::StartAuthHeartbeatAsync()
+{
+    if (!m_authSession.authenticated || m_authSession.token.IsEmpty() || m_heartbeatInFlight)
+    {
+        return;
+    }
+
+    if (m_hHeartbeatThread != NULL)
+    {
+        ::CloseHandle(m_hHeartbeatThread);
+        m_hHeartbeatThread = NULL;
+    }
+
+    AuthHeartbeatTask* pTask = new AuthHeartbeatTask();
+    pTask->notifyHwnd = GetSafeHwnd();
+    pTask->serverUrl  = m_authSession.serverUrl;
+    pTask->token      = m_authSession.token;
+
+    unsigned tid = 0;
+    m_heartbeatInFlight = true;
+    m_hHeartbeatThread = reinterpret_cast<HANDLE>(
+        _beginthreadex(NULL, 0, &CKzBatchLoginDlg::AuthHeartbeatThreadProc, pTask, 0, &tid));
+    if (m_hHeartbeatThread == NULL)
+    {
+        m_heartbeatInFlight = false;
+        delete pTask;
+    }
+}
+
+void CKzBatchLoginDlg::StartQueryServersAsync()
+{
+    if (m_serverQueryInFlight)
+    {
+        return;
+    }
+
+    CollectConfigFromUI(m_config);
+    if (m_config.selectServerIp.IsEmpty())
+    {
+        return;
+    }
+
+    if (m_hServerQueryThread != NULL)
+    {
+        ::CloseHandle(m_hServerQueryThread);
+        m_hServerQueryThread = NULL;
+    }
+
+    SetDlgItemText(IDC_STATIC_PROGRESS, _T("正在自动加载区服列表..."));
+    AppendLog(_T("正在自动获取区服列表..."));
+
+    QueryServersTask* pTask = new QueryServersTask();
+    pTask->notifyHwnd = GetSafeHwnd();
+    pTask->selectIp   = m_config.selectServerIp;
+    pTask->selectPort = m_config.selectServerPort;
+
+    unsigned tid = 0;
+    m_serverQueryInFlight = true;
+    m_hServerQueryThread = reinterpret_cast<HANDLE>(
+        _beginthreadex(NULL, 0, &CKzBatchLoginDlg::QueryServersThreadProc, pTask, 0, &tid));
+    if (m_hServerQueryThread == NULL)
+    {
+        m_serverQueryInFlight = false;
+        delete pTask;
+    }
+}
+
+LRESULT CKzBatchLoginDlg::OnAppAuthHeartbeatResult(WPARAM wParam, LPARAM lParam)
+{
+    UNREFERENCED_PARAMETER(wParam);
+    m_heartbeatInFlight = false;
+
+    AuthHeartbeatResult* pRes = reinterpret_cast<AuthHeartbeatResult*>(lParam);
+    if (pRes == NULL)
+    {
+        return 0;
+    }
+
+    if (pRes->ok)
+    {
+        m_heartbeatNetFailCount = 0;
+        m_authSession.expireAt         = pRes->session.expireAt;
+        m_authSession.usedSeconds      = pRes->session.usedSeconds;
+        m_authSession.remainingSeconds = pRes->session.remainingSeconds;
+        m_authSession.serverTime       = pRes->session.serverTime;
+        UpdateTitleWithAuthInfo();
+        delete pRes;
+        return 0;
+    }
+
+    CString code   = pRes->session.code;
+    CString errMsg = pRes->errMsg;
+    delete pRes;
+
+    if (code == _T("EXPIRED") || code == _T("DISABLED") || code == _T("KICKED") || code == _T("INVALID_TOKEN"))
+    {
+        KillTimer(IDT_AUTH_HEARTBEAT);
+        m_authSession.authenticated = false;
+        m_authSession.token.Empty();
+        m_scheduler.StopAndWait();
+        AfxMessageBox(_T("授权验证已失效，程序即将退出：\n") + errMsg, MB_ICONERROR);
+        CDialog::EndDialog(IDCANCEL);
+        return 0;
+    }
+
+    ++m_heartbeatNetFailCount;
+    CString warn;
+    warn.Format(_T("[授权心跳警告 %d/5] %s"), m_heartbeatNetFailCount, static_cast<LPCTSTR>(errMsg));
+    AppendLog(warn);
+
+    if (m_heartbeatNetFailCount >= 5)
+    {
+        KillTimer(IDT_AUTH_HEARTBEAT);
+        m_authSession.authenticated = false;
+        m_scheduler.StopAndWait();
+        AfxMessageBox(_T("连续多次无法连接授权验证服务器，为保证授权状态有效，程序将退出。"), MB_ICONWARNING);
+        CDialog::EndDialog(IDCANCEL);
+    }
+
+    return 0;
+}
+
+LRESULT CKzBatchLoginDlg::OnAppServersLoaded(WPARAM wParam, LPARAM lParam)
+{
+    UNREFERENCED_PARAMETER(wParam);
+    m_serverQueryInFlight = false;
+
+    QueryServersResult* pRes = reinterpret_cast<QueryServersResult*>(lParam);
+    if (pRes == NULL)
+    {
+        return 0;
+    }
+
+    if (!pRes->ok)
+    {
+        AppendLog(_T("自动获取区服列表失败：") + pRes->errMsg);
+        SetDlgItemText(IDC_STATIC_PROGRESS, _T("获取区服列表失败，请检查网络连接。"));
+        delete pRes;
+        return 0;
+    }
+
+    // IP 和端口仅保存在内存中，界面只展示服务器名称
+    m_serverList = pRes->servers;
+    delete pRes;
+
+    m_comboServers.ResetContent();
+    int matchIndex = 0;
+    for (size_t i = 0; i < m_serverList.size(); ++i)
+    {
+        m_comboServers.AddString(m_serverList[i].name);
+        if (!m_config.gameServerName.IsEmpty() && m_serverList[i].name == m_config.gameServerName)
+        {
+            matchIndex = static_cast<int>(i);
+        }
+    }
+
+    if (!m_serverList.empty())
+    {
+        m_comboServers.SetCurSel(matchIndex);
+        OnCbnSelchangeComboServers();
+
+        CString msg;
+        msg.Format(_T("区服列表加载完成（共 %u 个），当前已选服务器：%s"),
+            static_cast<unsigned int>(m_serverList.size()),
+            static_cast<LPCTSTR>(m_config.gameServerName));
+        AppendLog(msg);
+        SetDlgItemText(IDC_STATIC_PROGRESS, _T("就绪：选择区服并勾选账号后点击“开始批量登录”。"));
+    }
+
+    return 0;
 }
 
 void CKzBatchLoginDlg::OnPaint()
@@ -179,22 +502,18 @@ void CKzBatchLoginDlg::InitAccountListCtrl()
     m_listAccounts.SetExtendedStyle(
         LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES | LVS_EX_CHECKBOXES | LVS_EX_DOUBLEBUFFER);
 
-    m_listAccounts.InsertColumn(COL_INDEX,    _T("序号"),           LVCFMT_LEFT, 52);
-    m_listAccounts.InsertColumn(COL_ACCOUNT,  _T("账号"),           LVCFMT_LEFT, 108);
-    m_listAccounts.InsertColumn(COL_PASSWORD, _T("密码"),           LVCFMT_LEFT, 86);
-    m_listAccounts.InsertColumn(COL_ROLENAME, _T("角色名"),         LVCFMT_LEFT, 105);
-    m_listAccounts.InsertColumn(COL_SERVER,   _T("目标服 / LinkID"), LVCFMT_LEFT, 138);
-    m_listAccounts.InsertColumn(COL_STATUS,   _T("登录状态"),       LVCFMT_LEFT, 160);
-    m_listAccounts.InsertColumn(COL_REMARK,   _T("备注"),           LVCFMT_LEFT, 88);
+    m_listAccounts.InsertColumn(COL_INDEX,    _T("序号"),             LVCFMT_LEFT, 52);
+    m_listAccounts.InsertColumn(COL_ACCOUNT,  _T("账号"),             LVCFMT_LEFT, 108);
+    m_listAccounts.InsertColumn(COL_PASSWORD, _T("密码"),             LVCFMT_LEFT, 86);
+    m_listAccounts.InsertColumn(COL_ROLENAME, _T("角色名"),           LVCFMT_LEFT, 105);
+    m_listAccounts.InsertColumn(COL_SERVER,   _T("目标服务器"),       LVCFMT_LEFT, 138);
+    m_listAccounts.InsertColumn(COL_STATUS,   _T("登录状态"),         LVCFMT_LEFT, 160);
+    m_listAccounts.InsertColumn(COL_REMARK,   _T("备注"),             LVCFMT_LEFT, 88);
 }
 
 void CKzBatchLoginDlg::ApplyConfigToUI()
 {
-    SetDlgItemText(IDC_EDIT_SELECT_IP, m_config.selectServerIp);
-    SetDlgItemInt(IDC_EDIT_SELECT_PORT, m_config.selectServerPort, FALSE);
-    SetDlgItemText(IDC_EDIT_GAME_IP, m_config.gameServerIp);
-    SetDlgItemInt(IDC_EDIT_GAME_PORT, m_config.gameServerPort, FALSE);
-    SetDlgItemText(IDC_EDIT_PLATE, m_config.plateName);
+    SetDlgItemText(IDC_EDIT_SERVER_NAME, m_config.gameServerName);
     SetDlgItemInt(IDC_EDIT_INTERVAL, m_config.loginIntervalMs, FALSE);
     SetDlgItemInt(IDC_EDIT_TIMEOUT, m_config.stepTimeoutMs, FALSE);
     SetDlgItemInt(IDC_EDIT_CONCURRENCY, m_config.maxConcurrency, FALSE);
@@ -216,26 +535,16 @@ bool CKzBatchLoginDlg::CollectConfigFromUI(AppConfig& outConfig)
 {
     outConfig = m_config;
 
-    GetDlgItemText(IDC_EDIT_SELECT_IP, outConfig.selectServerIp);
-    GetDlgItemText(IDC_EDIT_GAME_IP, outConfig.gameServerIp);
-    GetDlgItemText(IDC_EDIT_PLATE, outConfig.plateName);
-    outConfig.selectServerIp.Trim();
-    outConfig.gameServerIp.Trim();
-    outConfig.plateName.Trim();
-    if (outConfig.plateName.IsEmpty())
+    // 选服 IP、端口与渠道均在程序内部维护，界面不暴露
+    outConfig.selectServerIp   = DEFAULT_SELECT_SERVER_IP;
+    outConfig.selectServerPort = DEFAULT_SELECT_SERVER_PORT;
+    outConfig.plateName        = _T("官方");
+    if (outConfig.gameServerPort <= 0 || outConfig.gameServerPort > 65535)
     {
-        outConfig.plateName = _T("官方");
+        outConfig.gameServerPort = 10002;
     }
 
     BOOL bTrans = FALSE;
-    int selPort = static_cast<int>(GetDlgItemInt(IDC_EDIT_SELECT_PORT, &bTrans, FALSE));
-    if (!bTrans || selPort <= 0 || selPort > 65535) selPort = 10003;
-    outConfig.selectServerPort = selPort;
-
-    int gamePort = static_cast<int>(GetDlgItemInt(IDC_EDIT_GAME_PORT, &bTrans, FALSE));
-    if (!bTrans || gamePort <= 0 || gamePort > 65535) gamePort = 10002;
-    outConfig.gameServerPort = gamePort;
-
     int interval = static_cast<int>(GetDlgItemInt(IDC_EDIT_INTERVAL, &bTrans, FALSE));
     if (!bTrans || interval < 0) interval = 1500;
     outConfig.loginIntervalMs = interval;
@@ -303,18 +612,7 @@ void CKzBatchLoginDlg::UpdateAccountRow(int rowIndex)
     m_listAccounts.SetItemText(rowIndex, COL_PASSWORD, m_config.showPassword ? item.password : _T("******"));
     m_listAccounts.SetItemText(rowIndex, COL_ROLENAME, item.roleName);
 
-    CString strServer = _T("-");
-    if (!item.serverAddr.IsEmpty())
-    {
-        if (item.linkId > 0)
-        {
-            strServer.Format(_T("%s (ID:%d)"), static_cast<LPCTSTR>(item.serverAddr), item.linkId);
-        }
-        else
-        {
-            strServer = item.serverAddr;
-        }
-    }
+    CString strServer = item.serverAddr.IsEmpty() ? _T("-") : item.serverAddr;
     m_listAccounts.SetItemText(rowIndex, COL_SERVER, strServer);
 
     CString strStatus = LoginStatusToText(item.status);
@@ -353,13 +651,7 @@ int CKzBatchLoginDlg::GetSelectedListIndex() const
 void CKzBatchLoginDlg::SetRunningStateUI(bool isRunning)
 {
     const UINT disableWhileRunning[] = {
-        IDC_EDIT_SELECT_IP,
-        IDC_EDIT_SELECT_PORT,
-        IDC_BTN_QUERY_SERVERS,
         IDC_COMBO_SERVERS,
-        IDC_EDIT_GAME_IP,
-        IDC_EDIT_GAME_PORT,
-        IDC_EDIT_PLATE,
         IDC_EDIT_INTERVAL,
         IDC_EDIT_TIMEOUT,
         IDC_EDIT_CONCURRENCY,
@@ -427,7 +719,7 @@ void CKzBatchLoginDlg::AppendLog(const CString& text)
 void CKzBatchLoginDlg::DrainPendingAppMessages()
 {
     MSG msg;
-    while (::PeekMessage(&msg, GetSafeHwnd(), WM_APP_ITEM_STATUS, WM_APP_STATS_UPDATE, PM_REMOVE))
+    while (::PeekMessage(&msg, GetSafeHwnd(), WM_APP_ITEM_STATUS, WM_APP_SERVERS_LOADED, PM_REMOVE))
     {
         if (msg.message == WM_APP_ITEM_STATUS)
         {
@@ -441,69 +733,20 @@ void CKzBatchLoginDlg::DrainPendingAppMessages()
         {
             delete reinterpret_cast<BatchStatsNotify*>(msg.lParam);
         }
+        else if (msg.message == WM_APP_AUTH_HEARTBEAT_RESULT)
+        {
+            delete reinterpret_cast<AuthHeartbeatResult*>(msg.lParam);
+        }
+        else if (msg.message == WM_APP_SERVERS_LOADED)
+        {
+            delete reinterpret_cast<QueryServersResult*>(msg.lParam);
+        }
     }
 }
 
 int CKzBatchLoginDlg::AllocateAccountId()
 {
     return m_nextAccountId++;
-}
-
-void CKzBatchLoginDlg::OnBnClickedQueryServers()
-{
-    CollectConfigFromUI(m_config);
-    CWaitCursor wait;
-
-    CString logMsg;
-    logMsg.Format(_T("正在连接选服服务器 %s:%d 获取游戏区服列表..."),
-        static_cast<LPCTSTR>(m_config.selectServerIp), m_config.selectServerPort);
-    AppendLog(logMsg);
-
-    std::vector<KzServerEntry> servers;
-    CString errMsg;
-    if (!KzProtocolClient::QueryGameServers(
-            m_config.selectServerIp,
-            m_config.selectServerPort,
-            5000,
-            servers,
-            errMsg))
-    {
-        AppendLog(_T("获取区服列表失败：") + errMsg);
-        AfxMessageBox(_T("获取区服列表失败：\n") + errMsg, MB_ICONWARNING);
-        return;
-    }
-
-    m_serverList = servers;
-    m_comboServers.ResetContent();
-    for (size_t i = 0; i < m_serverList.size(); ++i)
-    {
-        const KzServerEntry& srv = m_serverList[i];
-        CString label;
-        label.Format(_T("%s (%s:%d)"),
-            static_cast<LPCTSTR>(srv.name),
-            static_cast<LPCTSTR>(srv.ip),
-            srv.gamePort);
-        m_comboServers.AddString(label);
-
-        CString itemLog;
-        itemLog.Format(_T("  [区服%u] %s  IP=%s  Port=%d  Version=%s"),
-            static_cast<unsigned int>(i + 1),
-            static_cast<LPCTSTR>(srv.name),
-            static_cast<LPCTSTR>(srv.ip),
-            srv.gamePort,
-            static_cast<LPCTSTR>(srv.version));
-        AppendLog(itemLog);
-    }
-
-    if (!m_serverList.empty())
-    {
-        m_comboServers.SetCurSel(0);
-        OnCbnSelchangeComboServers();
-    }
-
-    logMsg.Format(_T("区服列表获取成功，共发现 %u 个游戏服，已自动填入第一个区服地址。"),
-        static_cast<unsigned int>(m_serverList.size()));
-    AppendLog(logMsg);
 }
 
 void CKzBatchLoginDlg::OnCbnSelchangeComboServers()
@@ -514,18 +757,12 @@ void CKzBatchLoginDlg::OnCbnSelchangeComboServers()
         return;
     }
 
+    // 真实 IP 和端口仅保存在内存 m_config 中，界面文本框只显示服务器名
     const KzServerEntry& srv = m_serverList[sel];
+    m_config.gameServerName = srv.name;
     m_config.gameServerIp   = srv.ip;
     m_config.gameServerPort = srv.gamePort;
-    SetDlgItemText(IDC_EDIT_GAME_IP, srv.ip);
-    SetDlgItemInt(IDC_EDIT_GAME_PORT, srv.gamePort, FALSE);
-
-    CString msg;
-    msg.Format(_T("已选择目标区服：%s -> %s:%d"),
-        static_cast<LPCTSTR>(srv.name),
-        static_cast<LPCTSTR>(srv.ip),
-        srv.gamePort);
-    AppendLog(msg);
+    SetDlgItemText(IDC_EDIT_SERVER_NAME, srv.name);
 }
 
 void CKzBatchLoginDlg::OnBnClickedSaveConfig()
@@ -536,7 +773,7 @@ void CKzBatchLoginDlg::OnBnClickedSaveConfig()
     bool ok2 = ConfigManager::SaveAccounts(m_accounts);
     if (ok1 && ok2)
     {
-        AppendLog(_T("配置与账号列表已保存到程序目录（config.ini / accounts.csv）。"));
+        AppendLog(_T("配置与账号列表已保存。"));
         SetDlgItemText(IDC_STATIC_PROGRESS, _T("配置与账号列表已保存。"));
     }
     else
@@ -776,18 +1013,18 @@ void CKzBatchLoginDlg::OnBnClickedStartLogin()
 
     if (m_config.gameServerIp.IsEmpty())
     {
-        AfxMessageBox(_T("请填写游戏服务器 IP 地址（或点击“获取区服”自动拉取）。"), MB_ICONWARNING);
+        AfxMessageBox(_T("区服列表尚未加载完成或未选择目标服务器，请稍候重试。"), MB_ICONWARNING);
         return;
     }
 
+    CString serverLabel = m_config.gameServerName.IsEmpty() ? _T("目标服务器") : m_config.gameServerName;
     std::vector<AccountItem> selectedAccounts;
     for (size_t i = 0; i < m_accounts.size(); ++i)
     {
         if (m_accounts[i].enabled)
         {
-            m_accounts[i].linkId = 0;
-            m_accounts[i].serverAddr.Format(_T("%s:%d"),
-                static_cast<LPCTSTR>(m_config.gameServerIp), m_config.gameServerPort);
+            m_accounts[i].linkId        = 0;
+            m_accounts[i].serverAddr    = serverLabel;
             m_accounts[i].status        = LOGIN_STATUS_CONNECTING;
             m_accounts[i].statusMessage = _T("排队中");
             UpdateAccountRow(static_cast<int>(i));
@@ -811,10 +1048,9 @@ void CKzBatchLoginDlg::OnBnClickedStartLogin()
 
     SetRunningStateUI(true);
     CString status;
-    status.Format(_T("正在批量登录 %u 个角色 -> %s:%d ..."),
+    status.Format(_T("正在批量登录 %u 个角色 -> [%s] ..."),
         static_cast<unsigned int>(selectedAccounts.size()),
-        static_cast<LPCTSTR>(m_config.gameServerIp),
-        m_config.gameServerPort);
+        static_cast<LPCTSTR>(serverLabel));
     SetDlgItemText(IDC_STATIC_PROGRESS, status);
 }
 
