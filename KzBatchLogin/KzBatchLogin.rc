@@ -70,7 +70,7 @@ IDR_MAINFRAME           ICON                    "res\\KzBatchLogin.ico"
 IDD_KZBATCHLOGIN_DIALOG DIALOGEX 0, 0, 530, 355
 STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_MINIMIZEBOX | WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU
 EXSTYLE WS_EX_APPWINDOW
-CAPTION "抗战英雄传 - 协议批量登录工具 (MFC)"
+CAPTION "抗战英雄传 - 批量登录工具 (MFC)"
 FONT 9, "宋体", 400, 0, 0x86
 BEGIN
     GROUPBOX        "服务器与批量调度配置",IDC_GROUP_SERVER,7,7,516,56
@@ -80,9 +80,9 @@ BEGIN
     EDITTEXT        IDC_EDIT_SERVER_NAME,330,19,184,14,ES_AUTOHSCROLL | ES_READONLY
 
     LTEXT           "启动间隔(ms):",IDC_STATIC,16,43,54,10
-    EDITTEXT        IDC_EDIT_INTERVAL,72,40,42,14,ES_AUTOHSCROLL | ES_NUMBER
+    EDITTEXT        IDC_EDIT_INTERVAL,72,40,42,14,ES_AUTOHSCROLL | ES_NUMBER | ES_READONLY
     LTEXT           "单步超时(ms):",IDC_STATIC,122,43,54,10
-    EDITTEXT        IDC_EDIT_TIMEOUT,178,40,46,14,ES_AUTOHSCROLL | ES_NUMBER
+    EDITTEXT        IDC_EDIT_TIMEOUT,178,40,46,14,ES_AUTOHSCROLL | ES_NUMBER | ES_READONLY
     LTEXT           "并发:",IDC_STATIC,232,43,22,10
     EDITTEXT        IDC_EDIT_CONCURRENCY,256,40,28,14,ES_AUTOHSCROLL | ES_NUMBER
     CONTROL         "保持在线(心跳)",IDC_CHK_KEEP_ONLINE,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,292,42,70,10
@@ -166,7 +166,7 @@ BEGIN
     BEGIN
         BLOCK "080403a8"
         BEGIN
-            VALUE "FileDescription", "抗战英雄传协议批量登录工具"
+            VALUE "FileDescription", "抗战英雄传批量登录工具"
             VALUE "FileVersion", "1.0.0.2"
             VALUE "InternalName", "KzBatchLogin.exe"
             VALUE "OriginalFilename", "KzBatchLogin.exe"

@@ -10,8 +10,11 @@
 #endif
 
 #define IDT_AUTH_HEARTBEAT            2001
+#define AUTH_HEARTBEAT_INTERVAL_MS    5000
 #define WM_APP_AUTH_HEARTBEAT_RESULT  (WM_APP + 110)
 #define WM_APP_SERVERS_LOADED         (WM_APP + 111)
+
+static const UINT g_wmKickSameAccount = ::RegisterWindowMessage(_T("KZ_BATCH_LOGIN_KICK_SAME_ACCOUNT_V1"));
 
 namespace
 {
@@ -116,6 +119,7 @@ BEGIN_MESSAGE_MAP(CKzBatchLoginDlg, CDialog)
     ON_MESSAGE(WM_APP_BATCH_FINISHED, &CKzBatchLoginDlg::OnAppBatchFinished)
     ON_MESSAGE(WM_APP_AUTH_HEARTBEAT_RESULT, &CKzBatchLoginDlg::OnAppAuthHeartbeatResult)
     ON_MESSAGE(WM_APP_SERVERS_LOADED, &CKzBatchLoginDlg::OnAppServersLoaded)
+    ON_REGISTERED_MESSAGE(g_wmKickSameAccount, &CKzBatchLoginDlg::OnKickSameAccount)
 END_MESSAGE_MAP()
 
 BOOL CKzBatchLoginDlg::OnInitDialog()
@@ -156,7 +160,12 @@ BOOL CKzBatchLoginDlg::OnInitDialog()
             static_cast<LPCTSTR>(ToolAuthClient::FormatDuration(m_authSession.remainingSeconds)));
         AppendLog(authLog);
 
-        SetTimer(IDT_AUTH_HEARTBEAT, 60000, NULL);
+        // 立即通知本机上同账号的旧客户端窗口秒退，避免同机多开
+        DWORD accHash = ComputeAccountHash(m_authSession.username);
+        ::PostMessage(HWND_BROADCAST, g_wmKickSameAccount, static_cast<WPARAM>(accHash), static_cast<LPARAM>(::GetCurrentProcessId()));
+
+        // 每 5 秒向 VPS 心跳校验一次：跨机器顶号/到期/禁用均在 5 秒内强制踢下线
+        SetTimer(IDT_AUTH_HEARTBEAT, AUTH_HEARTBEAT_INTERVAL_MS, NULL);
     }
 
     // 界面显示时自动后台拉取区服列表，无需手动点击按钮
@@ -235,12 +244,12 @@ void CKzBatchLoginDlg::UpdateTitleWithAuthInfo()
 {
     if (!m_authSession.authenticated)
     {
-        SetWindowText(_T("抗战英雄传 - 协议批量登录工具 (MFC)"));
+        SetWindowText(_T("抗战英雄传 - 批量登录工具 (MFC)"));
         return;
     }
 
     CString title;
-    title.Format(_T("抗战英雄传 - 协议批量登录工具 [用户:%s | 到期:%s | 剩余:%s]"),
+    title.Format(_T("抗战英雄传 - 批量登录工具 [用户:%s | 到期:%s | 剩余:%s]"),
         static_cast<LPCTSTR>(m_authSession.username),
         static_cast<LPCTSTR>(m_authSession.expireAt.IsEmpty() ? _T("按时长") : m_authSession.expireAt),
         static_cast<LPCTSTR>(ToolAuthClient::FormatDuration(m_authSession.remainingSeconds)));
@@ -395,29 +404,67 @@ LRESULT CKzBatchLoginDlg::OnAppAuthHeartbeatResult(WPARAM wParam, LPARAM lParam)
 
     if (code == _T("EXPIRED") || code == _T("DISABLED") || code == _T("KICKED") || code == _T("INVALID_TOKEN"))
     {
-        KillTimer(IDT_AUTH_HEARTBEAT);
-        m_authSession.authenticated = false;
-        m_authSession.token.Empty();
-        m_scheduler.StopAndWait();
-        AfxMessageBox(_T("授权验证已失效，程序即将退出：\n") + errMsg, MB_ICONERROR);
-        CDialog::EndDialog(IDCANCEL);
+        ForceExitForAuthFailure(errMsg);
         return 0;
     }
 
     ++m_heartbeatNetFailCount;
     CString warn;
-    warn.Format(_T("[授权心跳警告 %d/5] %s"), m_heartbeatNetFailCount, static_cast<LPCTSTR>(errMsg));
+    warn.Format(_T("[授权心跳警告 %d/12] %s"), m_heartbeatNetFailCount, static_cast<LPCTSTR>(errMsg));
     AppendLog(warn);
 
-    if (m_heartbeatNetFailCount >= 5)
+    if (m_heartbeatNetFailCount >= 12)
     {
-        KillTimer(IDT_AUTH_HEARTBEAT);
-        m_authSession.authenticated = false;
-        m_scheduler.StopAndWait();
-        AfxMessageBox(_T("连续多次无法连接授权验证服务器，为保证授权状态有效，程序将退出。"), MB_ICONWARNING);
-        CDialog::EndDialog(IDCANCEL);
+        ForceExitForAuthFailure(_T("连续多次无法连接授权验证服务器，为保证授权状态有效，程序将退出。"));
     }
 
+    return 0;
+}
+
+DWORD CKzBatchLoginDlg::ComputeAccountHash(const CString& username)
+{
+    CString lower = username;
+    lower.Trim();
+    lower.MakeLower();
+    DWORD hash = 2166136261u;
+    for (int i = 0; i < lower.GetLength(); ++i)
+    {
+        hash ^= static_cast<DWORD>(lower[i]);
+        hash *= 16777619u;
+    }
+    return hash;
+}
+
+void CKzBatchLoginDlg::ForceExitForAuthFailure(const CString& reason)
+{
+    if (!m_authSession.authenticated)
+    {
+        return;
+    }
+    KillTimer(IDT_AUTH_HEARTBEAT);
+    m_authSession.authenticated = false;
+    m_authSession.token.Empty();
+    m_scheduler.StopAndWait();
+    AfxMessageBox(_T("授权验证已失效，程序即将退出：\n") + reason, MB_ICONERROR);
+    CDialog::EndDialog(IDCANCEL);
+}
+
+LRESULT CKzBatchLoginDlg::OnKickSameAccount(WPARAM wParam, LPARAM lParam)
+{
+    if (!m_authSession.authenticated)
+    {
+        return 0;
+    }
+    DWORD senderPid = static_cast<DWORD>(lParam);
+    if (senderPid == ::GetCurrentProcessId())
+    {
+        return 0;
+    }
+    DWORD incomingHash = static_cast<DWORD>(wParam);
+    if (incomingHash == ComputeAccountHash(m_authSession.username))
+    {
+        ForceExitForAuthFailure(_T("该账号已在新的客户端窗口登录，当前窗口已被挤下线。"));
+    }
     return 0;
 }
 
@@ -1006,6 +1053,29 @@ void CKzBatchLoginDlg::OnLvnItemchangedListAccounts(NMHDR* pNMHDR, LRESULT* pRes
 
 void CKzBatchLoginDlg::OnBnClickedStartLogin()
 {
+    // 启动游戏批量登录前立即向 VPS 校验一次会话令牌，防止已被顶号的旧窗口抢点登录
+    if (m_authSession.authenticated && !m_authSession.token.IsEmpty())
+    {
+        ToolAuthSession checkSession = m_authSession;
+        CString authErr;
+        if (!ToolAuthClient::Heartbeat(m_authSession.serverUrl, m_authSession.token, checkSession, authErr))
+        {
+            if (checkSession.code == _T("EXPIRED") || checkSession.code == _T("DISABLED") ||
+                checkSession.code == _T("KICKED") || checkSession.code == _T("INVALID_TOKEN"))
+            {
+                ForceExitForAuthFailure(authErr);
+                return;
+            }
+        }
+        else
+        {
+            m_authSession.expireAt         = checkSession.expireAt;
+            m_authSession.usedSeconds      = checkSession.usedSeconds;
+            m_authSession.remainingSeconds = checkSession.remainingSeconds;
+            UpdateTitleWithAuthInfo();
+        }
+    }
+
     CollectConfigFromUI(m_config);
     ApplyConfigToUI();
     ConfigManager::SaveAppConfig(m_config);

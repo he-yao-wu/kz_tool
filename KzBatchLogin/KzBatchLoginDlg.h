@@ -61,12 +61,15 @@ protected:
     afx_msg LRESULT OnAppBatchFinished(WPARAM wParam, LPARAM lParam);
     afx_msg LRESULT OnAppAuthHeartbeatResult(WPARAM wParam, LPARAM lParam);
     afx_msg LRESULT OnAppServersLoaded(WPARAM wParam, LPARAM lParam);
+    afx_msg LRESULT OnKickSameAccount(WPARAM wParam, LPARAM lParam);
 
     DECLARE_MESSAGE_MAP()
 
 private:
     static unsigned __stdcall AuthHeartbeatThreadProc(void* pParam);
     static unsigned __stdcall QueryServersThreadProc(void* pParam);
+    static DWORD ComputeAccountHash(const CString& username);
+    void ForceExitForAuthFailure(const CString& reason);
     void StartAuthHeartbeatAsync();
     void StartQueryServersAsync();
     void UpdateTitleWithAuthInfo();
