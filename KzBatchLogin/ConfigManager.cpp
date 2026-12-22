@@ -60,15 +60,8 @@ bool ConfigManager::LoadAppConfig(AppConfig& outConfig, const CString& iniPath)
         outConfig.stepTimeoutMs = 1000;
     }
 
-    outConfig.maxConcurrency = ::GetPrivateProfileInt(_T("General"), _T("MaxConcurrency"), 2, path);
-    if (outConfig.maxConcurrency < 1)
-    {
-        outConfig.maxConcurrency = 1;
-    }
-    if (outConfig.maxConcurrency > 32)
-    {
-        outConfig.maxConcurrency = 32;
-    }
+    // 固定按顺序逐个轮转登录
+    outConfig.maxConcurrency = 1;
 
     outConfig.keepOnline   = (::GetPrivateProfileInt(_T("General"), _T("KeepOnline"), 1, path) != 0);
     outConfig.showPassword = (::GetPrivateProfileInt(_T("General"), _T("ShowPassword"), 0, path) != 0);
@@ -88,9 +81,6 @@ bool ConfigManager::SaveAppConfig(const AppConfig& config, const CString& iniPat
 
     strVal.Format(_T("%d"), config.stepTimeoutMs);
     ::WritePrivateProfileString(_T("General"), _T("StepTimeoutMs"), strVal, path);
-
-    strVal.Format(_T("%d"), config.maxConcurrency);
-    ::WritePrivateProfileString(_T("General"), _T("MaxConcurrency"), strVal, path);
 
     strVal.Format(_T("%d"), config.keepOnline ? 1 : 0);
     ::WritePrivateProfileString(_T("General"), _T("KeepOnline"), strVal, path);

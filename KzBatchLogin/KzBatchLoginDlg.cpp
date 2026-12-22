@@ -563,7 +563,6 @@ void CKzBatchLoginDlg::ApplyConfigToUI()
     SetDlgItemText(IDC_EDIT_SERVER_NAME, m_config.gameServerName);
     SetDlgItemInt(IDC_EDIT_INTERVAL, m_config.loginIntervalMs, FALSE);
     SetDlgItemInt(IDC_EDIT_TIMEOUT, m_config.stepTimeoutMs, FALSE);
-    SetDlgItemInt(IDC_EDIT_CONCURRENCY, m_config.maxConcurrency, FALSE);
 
     CButton* pChkOnline = static_cast<CButton*>(GetDlgItem(IDC_CHK_KEEP_ONLINE));
     if (pChkOnline != NULL)
@@ -600,10 +599,8 @@ bool CKzBatchLoginDlg::CollectConfigFromUI(AppConfig& outConfig)
     if (!bTrans || timeout < 1000) timeout = 15000;
     outConfig.stepTimeoutMs = timeout;
 
-    int concurrency = static_cast<int>(GetDlgItemInt(IDC_EDIT_CONCURRENCY, &bTrans, FALSE));
-    if (!bTrans || concurrency < 1) concurrency = 1;
-    if (concurrency > 32) concurrency = 32;
-    outConfig.maxConcurrency = concurrency;
+    // 固定逐个依次轮转登录
+    outConfig.maxConcurrency = 1;
 
     CButton* pChkOnline = static_cast<CButton*>(GetDlgItem(IDC_CHK_KEEP_ONLINE));
     outConfig.keepOnline = (pChkOnline != NULL && pChkOnline->GetCheck() == BST_CHECKED);
@@ -701,7 +698,6 @@ void CKzBatchLoginDlg::SetRunningStateUI(bool isRunning)
         IDC_COMBO_SERVERS,
         IDC_EDIT_INTERVAL,
         IDC_EDIT_TIMEOUT,
-        IDC_EDIT_CONCURRENCY,
         IDC_CHK_KEEP_ONLINE,
         IDC_BTN_ADD,
         IDC_BTN_EDIT,

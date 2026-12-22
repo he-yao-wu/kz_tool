@@ -73,9 +73,8 @@ bool BatchLoginScheduler::StartBatch(
         m_hCoordinatorThread = NULL;
     }
 
-    int concurrency = config.maxConcurrency;
-    if (concurrency < 1) concurrency = 1;
-    if (concurrency > 32) concurrency = 32;
+    // 固定为 1：逐个依次轮转登录，登录成功后立即释放名额并保持在线
+    int concurrency = 1;
 
     if (m_hLoginSemaphore != NULL)
     {
@@ -230,10 +229,9 @@ void BatchLoginScheduler::RunCoordinator()
 {
     CString serverLabel = m_config.gameServerName.IsEmpty() ? _T("目标服务器") : m_config.gameServerName;
     CString startLog;
-    startLog.Format(_T("=== 开始批量协议登录：目标 [%s]，账号数 %d，并发 %d，间隔 %d ms，保持在线=%s ==="),
+    startLog.Format(_T("=== 开始批量登录：目标 [%s]，账号数 %d，间隔 %d ms，保持在线=%s ==="),
         static_cast<LPCTSTR>(serverLabel),
         static_cast<int>(m_totalCount),
-        m_config.maxConcurrency,
         m_config.loginIntervalMs,
         m_config.keepOnline ? _T("是") : _T("否"));
     PostLogMessage(startLog);

@@ -13,7 +13,6 @@
 #define IDC_EDIT_SERVER_NAME            1006
 #define IDC_EDIT_INTERVAL               1009
 #define IDC_EDIT_TIMEOUT                1010
-#define IDC_EDIT_CONCURRENCY            1011
 #define IDC_CHK_KEEP_ONLINE             1012
 #define IDC_CHK_SHOW_PWD                1013
 #define IDC_BTN_SAVE_CONFIG             1014

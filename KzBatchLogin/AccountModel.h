@@ -103,7 +103,7 @@ struct AppConfig
         , clientVersion(_T(""))
         , loginIntervalMs(1500)
         , stepTimeoutMs(15000)
-        , maxConcurrency(2)
+        , maxConcurrency(1)
         , keepOnline(true)
         , showPassword(false)
     {
