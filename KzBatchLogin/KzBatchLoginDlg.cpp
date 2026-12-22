@@ -10,7 +10,7 @@
 #endif
 
 #define IDT_AUTH_HEARTBEAT            2001
-#define AUTH_HEARTBEAT_INTERVAL_MS    5000
+#define AUTH_HEARTBEAT_INTERVAL_MS    15000
 #define WM_APP_AUTH_HEARTBEAT_RESULT  (WM_APP + 110)
 #define WM_APP_SERVERS_LOADED         (WM_APP + 111)
 
@@ -164,7 +164,7 @@ BOOL CKzBatchLoginDlg::OnInitDialog()
         DWORD accHash = ComputeAccountHash(m_authSession.username);
         ::PostMessage(HWND_BROADCAST, g_wmKickSameAccount, static_cast<WPARAM>(accHash), static_cast<LPARAM>(::GetCurrentProcessId()));
 
-        // 每 5 秒向 VPS 心跳校验一次：跨机器顶号/到期/禁用均在 5 秒内强制踢下线
+        // 每 15 秒向 VPS 心跳校验一次：跨机器顶号/到期/禁用均在 15 秒内强制踢下线
         SetTimer(IDT_AUTH_HEARTBEAT, AUTH_HEARTBEAT_INTERVAL_MS, NULL);
     }
 
@@ -409,11 +409,15 @@ LRESULT CKzBatchLoginDlg::OnAppAuthHeartbeatResult(WPARAM wParam, LPARAM lParam)
     }
 
     ++m_heartbeatNetFailCount;
-    CString warn;
-    warn.Format(_T("[授权心跳警告 %d/12] %s"), m_heartbeatNetFailCount, static_cast<LPCTSTR>(errMsg));
-    AppendLog(warn);
+    // 前 2 次偶发网络抖动静默重试不刷屏，连续失败 3 次及以上才打印警告
+    if (m_heartbeatNetFailCount >= 3)
+    {
+        CString warn;
+        warn.Format(_T("[授权心跳警告 %d/10] %s"), m_heartbeatNetFailCount, static_cast<LPCTSTR>(errMsg));
+        AppendLog(warn);
+    }
 
-    if (m_heartbeatNetFailCount >= 12)
+    if (m_heartbeatNetFailCount >= 10)
     {
         ForceExitForAuthFailure(_T("连续多次无法连接授权验证服务器，为保证授权状态有效，程序将退出。"));
     }
