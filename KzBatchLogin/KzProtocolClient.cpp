@@ -98,6 +98,14 @@ namespace
 
     const char* const KZ_INIT_ENCODE_KEY = "www.pk1937.com";
 
+    // 全局无锁原子统计计数器（跨所有在线连接实时汇总）
+    volatile LONG g_txPackets      = 0;
+    volatile LONG g_rxPackets      = 0;
+    volatile LONG g_lastRttMs      = 0;
+    volatile LONG g_rttSumMs       = 0;
+    volatile LONG g_rttSamples     = 0;
+    volatile LONG g_captureEnabled = 0;
+
     // 编译期校验结构体大小与 D:\Frame\Module\net\MsgSelf.h 完全一致
     typedef char AssertMsgHeaderSize[(sizeof(KzMsgHeader) == 4) ? 1 : -1];
     typedef char AssertMsgQuerySize[(sizeof(KzMsgQueryEncodeLogin) == 12) ? 1 : -1];
@@ -116,11 +124,13 @@ KzProtocolClient::KzProtocolClient()
     , m_linkId(0)
     , m_pLogCallback(NULL)
 {
+    ::InitializeCriticalSection(&m_sendCs);
 }
 
 KzProtocolClient::~KzProtocolClient()
 {
     Close();
+    ::DeleteCriticalSection(&m_sendCs);
 }
 
 bool KzProtocolClient::GlobalInit()
@@ -132,6 +142,37 @@ bool KzProtocolClient::GlobalInit()
 void KzProtocolClient::GlobalCleanup()
 {
     ::WSACleanup();
+}
+
+KzTelemetrySnapshot KzProtocolClient::GetGlobalTelemetry()
+{
+    KzTelemetrySnapshot snap;
+    snap.totalTxPackets = ::InterlockedCompareExchange(&g_txPackets, 0, 0);
+    snap.totalRxPackets = ::InterlockedCompareExchange(&g_rxPackets, 0, 0);
+    snap.lastRttMs      = ::InterlockedCompareExchange(&g_lastRttMs, 0, 0);
+    snap.rttSamples     = ::InterlockedCompareExchange(&g_rttSamples, 0, 0);
+    LONG sumMs          = ::InterlockedCompareExchange(&g_rttSumMs, 0, 0);
+    snap.avgRttMs       = (snap.rttSamples > 0) ? (sumMs / snap.rttSamples) : 0;
+    return snap;
+}
+
+void KzProtocolClient::ResetGlobalTelemetry()
+{
+    ::InterlockedExchange(&g_txPackets, 0);
+    ::InterlockedExchange(&g_rxPackets, 0);
+    ::InterlockedExchange(&g_lastRttMs, 0);
+    ::InterlockedExchange(&g_rttSumMs, 0);
+    ::InterlockedExchange(&g_rttSamples, 0);
+}
+
+void KzProtocolClient::SetPacketCaptureEnabled(bool enabled)
+{
+    ::InterlockedExchange(&g_captureEnabled, enabled ? 1 : 0);
+}
+
+bool KzProtocolClient::IsPacketCaptureEnabled()
+{
+    return (::InterlockedCompareExchange(&g_captureEnabled, 0, 0) != 0);
 }
 
 void KzProtocolClient::SetLogCallback(IKzSessionLogCallback* pCallback)
@@ -277,17 +318,30 @@ bool KzProtocolClient::IsCancelled(volatile LONG* pGlobalCancel, volatile LONG* 
 
 void KzProtocolClient::Close()
 {
+    ::EnterCriticalSection(&m_sendCs);
     if (m_sock != INVALID_SOCKET)
     {
         ::shutdown(m_sock, SD_BOTH);
         ::closesocket(m_sock);
         m_sock = INVALID_SOCKET;
     }
+    ::LeaveCriticalSection(&m_sendCs);
+
     m_recvBuf.clear();
     m_outputQueue.clear();
     m_handshakeDone = false;
     m_disconnectedByServer = false;
     m_linkId = 0;
+}
+
+bool KzProtocolClient::SendCustomCommand(UINT cmdId, const CString& cmdText)
+{
+    if (m_sock == INVALID_SOCKET || cmdText.IsEmpty())
+    {
+        return false;
+    }
+    std::string gbk = WideToGbk(cmdText);
+    return SendCmd(cmdId, gbk);
 }
 
 bool KzProtocolClient::ConnectTcp(
@@ -477,8 +531,15 @@ bool KzProtocolClient::SendAll(const char* data, int len)
 
 bool KzProtocolClient::SendFramedMsg(const void* msgData, DWORD msgLen, bool useEncrypt)
 {
-    if (m_sock == INVALID_SOCKET || msgData == NULL || msgLen == 0)
+    if (msgData == NULL || msgLen == 0)
     {
+        return false;
+    }
+
+    ::EnterCriticalSection(&m_sendCs);
+    if (m_sock == INVALID_SOCKET)
+    {
+        ::LeaveCriticalSection(&m_sendCs);
         return false;
     }
 
@@ -492,6 +553,7 @@ bool KzProtocolClient::SendFramedMsg(const void* msgData, DWORD msgLen, bool use
                 &packet[sizeof(DWORD)],
                 static_cast<int>(msgLen)))
         {
+            ::LeaveCriticalSection(&m_sendCs);
             return false;
         }
     }
@@ -500,7 +562,14 @@ bool KzProtocolClient::SendFramedMsg(const void* msgData, DWORD msgLen, bool use
         memcpy(&packet[sizeof(DWORD)], msgData, msgLen);
     }
 
-    return SendAll(&packet[0], static_cast<int>(packet.size()));
+    bool ok = SendAll(&packet[0], static_cast<int>(packet.size()));
+    ::LeaveCriticalSection(&m_sendCs);
+
+    if (ok)
+    {
+        ::InterlockedIncrement(&g_txPackets);
+    }
+    return ok;
 }
 
 bool KzProtocolClient::SendCmd(UINT cmdId, const std::string& luaCmdGbk)
@@ -584,12 +653,32 @@ bool KzProtocolClient::HandleInnerMsg(const char* data, DWORD len, CString& outE
         return true;
     }
 
+    ::InterlockedIncrement(&g_rxPackets);
     const KzMsgHeader* pHdr = reinterpret_cast<const KzMsgHeader*>(data);
     switch (pHdr->wType)
     {
     case KZ_MSG_IDLE:
-    case KZ_MSG_PING:
         return true;
+
+    case KZ_MSG_PING:
+        {
+            if (len >= sizeof(KzMsgPing))
+            {
+                const KzMsgPing* pPing = reinterpret_cast<const KzMsgPing*>(data);
+                DWORD nowMs = ::timeGetTime();
+                if (nowMs >= pPing->timePing)
+                {
+                    LONG rtt = static_cast<LONG>((nowMs - pPing->timePing) / 2);
+                    if (rtt >= 0 && rtt < 60000)
+                    {
+                        ::InterlockedExchange(&g_lastRttMs, rtt);
+                        ::InterlockedExchangeAdd(&g_rttSumMs, rtt);
+                        ::InterlockedIncrement(&g_rttSamples);
+                    }
+                }
+            }
+            return true;
+        }
 
     case KZ_MSG_ENCODE_LOGIN:
         {
@@ -643,14 +732,15 @@ bool KzProtocolClient::HandleInnerMsg(const char* data, DWORD len, CString& outE
             memcpy(pPayload, &decrypted[0], payloadLen);
             msg.encodeKey[16] = '\0';
 
-            // 严格对齐 cClient.cpp:359-362：先用旧密钥发送 ChangeEncodeOK，再切换新密钥
+            // 严格对齐 cClient.cpp:359-362：在发包锁保护下先用旧密钥发 ChangeEncodeOK，再切换新密钥
+            ::EnterCriticalSection(&m_sendCs);
             KzMsgChangeEncodeOK okMsg;
             ZeroMemory(&okMsg, sizeof(okMsg));
             okMsg.wType = KZ_MSG_CHANGE_ENCODE_OK;
             okMsg.wID   = 0;
             SendFramedMsg(&okMsg, sizeof(okMsg), m_sendEncode);
-
             m_encrypt.MakeKey(static_cast<CEncrypt::EncryptEnum>(msg.encodeTypeId), msg.encodeKey);
+            ::LeaveCriticalSection(&m_sendCs);
             return true;
         }
 
@@ -699,6 +789,8 @@ bool KzProtocolClient::HandleInnerMsg(const char* data, DWORD len, CString& outE
         {
             if (len > 8)
             {
+                UINT cmdId = 0;
+                memcpy(&cmdId, data + 4, sizeof(UINT));
                 const char* pChat = data + 8;
                 size_t maxChars = len - 8;
                 size_t actualLen = 0;
@@ -707,6 +799,11 @@ bool KzProtocolClient::HandleInnerMsg(const char* data, DWORD len, CString& outE
                     ++actualLen;
                 }
                 std::string cmdText(pChat, actualLen);
+                if (m_pLogCallback != NULL && IsPacketCaptureEnabled())
+                {
+                    std::string preview = (cmdText.size() > 180) ? (cmdText.substr(0, 180) + "...") : cmdText;
+                    m_pLogCallback->OnProtocolPacket(cmdId, GbkToWide(preview));
+                }
                 std::string payload;
                 if (ExtractOutputPayload(cmdText, payload))
                 {

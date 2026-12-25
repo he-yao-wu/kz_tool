@@ -33,6 +33,18 @@ inline CString LoginStatusToText(LoginStatus status)
     }
 }
 
+// 单角色进游戏后的功能状态（统一走客户端 Lua 剧本通道）
+enum RoleActionChannel
+{
+    ROLE_ACTION_NONE       = 0,  // 不执行
+    ROLE_ACTION_PLAN_A_LUA = 1   // 客户端内网测试版 Lua 剧本 (WM_COPYDATA)
+};
+
+inline CString RoleActionChannelToShortText(int channel)
+{
+    return (channel == ROLE_ACTION_PLAN_A_LUA) ? _T("Lua剧本") : _T("-");
+}
+
 struct AccountItem
 {
     int         id;
@@ -41,6 +53,8 @@ struct AccountItem
     CString     password;
     CString     roleName;
     CString     remark;
+    int         actionChannel;  // 角色独立功能通道 (RoleActionChannel)
+    CString     actionPlan;     // 剧本名(方案A) 或 宏步骤(方案C)
 
     // 运行时会话状态（不持久化）
     int         linkId;
@@ -51,6 +65,7 @@ struct AccountItem
     AccountItem()
         : id(0)
         , enabled(true)
+        , actionChannel(ROLE_ACTION_NONE)
         , linkId(0)
         , status(LOGIN_STATUS_IDLE)
     {
@@ -73,12 +88,24 @@ struct GameWindowInfo
     }
 };
 
+// 运行模式：启动真实客户端自动进游戏 / 无头协议直连
+enum RunMode
+{
+    RUN_MODE_CLIENT_GUI = 0,    // 批量启动 ClientGUI_r.exe 并自动选服、输账密、选角进游戏
+    RUN_MODE_PROTOCOL   = 1     // 纯协议无客户端直连压测模式
+};
+
 // 内置选服服务器地址（仅保存在程序内存中，界面不展示；如需切换内网/外网只需改此常量）
-#define DEFAULT_SELECT_SERVER_IP    _T("124.251.5.40")
+#define DEFAULT_SELECT_SERVER_IP    _T("192.168.101.105")
 #define DEFAULT_SELECT_SERVER_PORT  10003
 
 struct AppConfig
 {
+    int     runMode;            // 运行模式 (RUN_MODE_CLIENT_GUI / RUN_MODE_PROTOCOL)
+    CString clientExePath;      // 客户端模式下的 ClientGUI_r.exe 完整路径
+    int     clientLoginWaitMs;  // 客户端点击登录后等待选角界面加载时间（毫秒）
+    bool    autoRunRoleAction;  // 客户端进游戏后是否自动按角色配置执行功能(方案A/C)
+
     CString selectServerIp;     // 选服服务器 IP（仅内存保存，界面不展示）
     int     selectServerPort;   // 选服服务器端口 (内部默认 10003，不在界面展示)
     CString gameServerName;     // 目标游戏服务器名称（界面展示用）
@@ -90,11 +117,15 @@ struct AppConfig
     int     loginIntervalMs;    // 账号之间启动间隔（毫秒）
     int     stepTimeoutMs;      // 单步超时（毫秒）
     int     maxConcurrency;     // 登录阶段最大并发数
-    bool    keepOnline;         // 登录成功后是否保持长连接在线（定时心跳）
+    bool    keepOnline;         // 协议模式保持长连接心跳 / 客户端模式托管进程支持一键关闭
     bool    showPassword;       // 列表是否明文显示密码
 
     AppConfig()
-        : selectServerIp(DEFAULT_SELECT_SERVER_IP)
+        : runMode(RUN_MODE_CLIENT_GUI)
+        , clientExePath(_T(""))
+        , clientLoginWaitMs(5000)
+        , autoRunRoleAction(true)
+        , selectServerIp(DEFAULT_SELECT_SERVER_IP)
         , selectServerPort(DEFAULT_SELECT_SERVER_PORT)
         , gameServerName(_T(""))
         , gameServerIp(_T(""))

@@ -85,7 +85,7 @@ void CAccountEditDlg::OnOK()
 
     if (m_strRoleName.IsEmpty())
     {
-        AfxMessageBox(_T("请输入角色名。"), MB_ICONWARNING);
+        AfxMessageBox(_T("请输入角色名（客户端模式也可填 1~8 代表角色槽位）。"), MB_ICONWARNING);
         GetDlgItem(IDC_EDIT_ACC_ROLENAME)->SetFocus();
         return;
     }

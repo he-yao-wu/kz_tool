@@ -8,7 +8,7 @@
 // 直接通过 TCP 原生协议连接 ServerGame，完成：
 //   加密握手 -> QueryIDServer -> Login -> QueryAccountChar -> SelectChar -> EnterGame -> 在线心跳保活
 // ============================================================================
-class CustomLoginExecutor : public ILoginExecutor
+class CustomLoginExecutor : public ILoginExecutor, public IKzSessionLogCallback
 {
 public:
     CustomLoginExecutor();
@@ -19,10 +19,17 @@ public:
     virtual bool QueryRoles(const LoginContext& ctx, CString& outErrMsg);
     virtual bool SelectRoleAndEnterGame(const LoginContext& ctx, CString& outErrMsg);
     virtual bool KeepOnline(const LoginContext& ctx, CString& outDisconnectReason);
+    virtual bool SendCustomCommand(UINT cmdId, const CString& cmdText);
     virtual void Disconnect(const LoginContext& ctx);
 
+    // IKzSessionLogCallback
+    virtual void OnProtocolLog(const CString& msg);
+    virtual void OnProtocolPacket(UINT cmdId, const CString& summary);
+
 private:
-    KzProtocolClient m_client;
+    KzProtocolClient        m_client;
+    ILoginProgressCallback* m_pCallback;
+    CString                 m_accountName;
 };
 
 class ILoginExecutorFactory

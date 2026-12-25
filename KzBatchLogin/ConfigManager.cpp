@@ -34,6 +34,21 @@ bool ConfigManager::LoadAppConfig(AppConfig& outConfig, const CString& iniPath)
     CString path = iniPath.IsEmpty() ? GetDefaultConfigPath() : iniPath;
 
     TCHAR buf[512] = { 0 };
+    // 运行模式与游戏客户端路径配置
+    int mode = ::GetPrivateProfileInt(_T("Client"), _T("RunMode"), RUN_MODE_CLIENT_GUI, path);
+    outConfig.runMode = (mode == RUN_MODE_PROTOCOL) ? RUN_MODE_PROTOCOL : RUN_MODE_CLIENT_GUI;
+
+    ::GetPrivateProfileString(_T("Client"), _T("ExePath"), _T(""), buf, _countof(buf), path);
+    outConfig.clientExePath = buf;
+
+    outConfig.clientLoginWaitMs = ::GetPrivateProfileInt(_T("Client"), _T("LoginWaitMs"), 5000, path);
+    if (outConfig.clientLoginWaitMs < 2000)
+    {
+        outConfig.clientLoginWaitMs = 2000;
+    }
+
+    outConfig.autoRunRoleAction = (::GetPrivateProfileInt(_T("Client"), _T("AutoRunRoleAction"), 1, path) != 0);
+
     // 选服 IP 与端口固定使用程序内置常量，不暴露在界面也不依赖外部配置文件
     outConfig.selectServerIp   = DEFAULT_SELECT_SERVER_IP;
     outConfig.selectServerPort = DEFAULT_SELECT_SERVER_PORT;
@@ -72,6 +87,14 @@ bool ConfigManager::SaveAppConfig(const AppConfig& config, const CString& iniPat
 {
     CString path = iniPath.IsEmpty() ? GetDefaultConfigPath() : iniPath;
     CString strVal;
+
+    strVal.Format(_T("%d"), config.runMode);
+    ::WritePrivateProfileString(_T("Client"), _T("RunMode"), strVal, path);
+    ::WritePrivateProfileString(_T("Client"), _T("ExePath"), config.clientExePath, path);
+    strVal.Format(_T("%d"), config.clientLoginWaitMs);
+    ::WritePrivateProfileString(_T("Client"), _T("LoginWaitMs"), strVal, path);
+    strVal.Format(_T("%d"), config.autoRunRoleAction ? 1 : 0);
+    ::WritePrivateProfileString(_T("Client"), _T("AutoRunRoleAction"), strVal, path);
 
     ::WritePrivateProfileString(_T("Server"), _T("GameServerName"), config.gameServerName, path);
     ::WritePrivateProfileString(_T("Server"), _T("ClientVersion"), config.clientVersion, path);
@@ -364,6 +387,18 @@ bool ConfigManager::ImportAccountsFromText(const CString& filePath, std::vector<
             {
                 item.remark = fields[4];
             }
+            if (fields.size() >= 6)
+            {
+                int ch = _ttoi(fields[5]);
+                if (ch == ROLE_ACTION_NONE || ch == ROLE_ACTION_PLAN_A_LUA)
+                {
+                    item.actionChannel = ch;
+                }
+            }
+            if (fields.size() >= 7)
+            {
+                item.actionPlan = fields[6];
+            }
         }
         else
         {
@@ -381,6 +416,7 @@ bool ConfigManager::ImportAccountsFromText(const CString& filePath, std::vector<
         item.password.Trim();
         item.roleName.Trim();
         item.remark.Trim();
+        item.actionPlan.Trim();
 
         if (item.account.IsEmpty())
         {
@@ -396,17 +432,19 @@ bool ConfigManager::ImportAccountsFromText(const CString& filePath, std::vector<
 
 bool ConfigManager::ExportAccountsToText(const CString& filePath, const std::vector<AccountItem>& accounts)
 {
-    CString text = _T("启用,账号,密码,角色名,备注\r\n");
+    CString text = _T("启用,账号,密码,角色名,备注,执行方案,功能配置\r\n");
     for (size_t i = 0; i < accounts.size(); ++i)
     {
         const AccountItem& item = accounts[i];
         CString line;
-        line.Format(_T("%d,%s,%s,%s,%s\r\n"),
+        line.Format(_T("%d,%s,%s,%s,%s,%d,%s\r\n"),
             item.enabled ? 1 : 0,
             static_cast<LPCTSTR>(EscapeCsvField(item.account)),
             static_cast<LPCTSTR>(EscapeCsvField(item.password)),
             static_cast<LPCTSTR>(EscapeCsvField(item.roleName)),
-            static_cast<LPCTSTR>(EscapeCsvField(item.remark)));
+            static_cast<LPCTSTR>(EscapeCsvField(item.remark)),
+            item.actionChannel,
+            static_cast<LPCTSTR>(EscapeCsvField(item.actionPlan)));
         text += line;
     }
 

@@ -25,12 +25,32 @@ struct KzServerEntry
     }
 };
 
-// 会话事件回调（用于将实时日志与掉线事件上报给调度器/UI）
+// 会话事件回调（用于将实时日志与下行协议抓包上报给调度器/调试面板）
 class IKzSessionLogCallback
 {
 public:
     virtual ~IKzSessionLogCallback() {}
     virtual void OnProtocolLog(const CString& msg) = 0;
+    virtual void OnProtocolPacket(UINT cmdId, const CString& summary) { UNREFERENCED_PARAMETER(cmdId); UNREFERENCED_PARAMETER(summary); }
+};
+
+// 全局协议层实时遥测快照（供压测监控面板每秒读取）
+struct KzTelemetrySnapshot
+{
+    LONG totalTxPackets;
+    LONG totalRxPackets;
+    LONG lastRttMs;
+    LONG avgRttMs;
+    LONG rttSamples;
+
+    KzTelemetrySnapshot()
+        : totalTxPackets(0)
+        , totalRxPackets(0)
+        , lastRttMs(0)
+        , avgRttMs(0)
+        , rttSamples(0)
+    {
+    }
 };
 
 // ============================================================================
@@ -47,6 +67,12 @@ public:
     // 全局 Winsock 初始化与清理（在 App 启动/退出时调用）
     static bool GlobalInit();
     static void GlobalCleanup();
+
+    // 全局压测遥测统计与下行报文抓包开关
+    static KzTelemetrySnapshot GetGlobalTelemetry();
+    static void ResetGlobalTelemetry();
+    static void SetPacketCaptureEnabled(bool enabled);
+    static bool IsPacketCaptureEnabled();
 
     // 工具：连接 SelectServer (默认端口 10003) 并执行 QueryGame() 拉取在线区服列表
     static bool QueryGameServers(
@@ -120,6 +146,9 @@ public:
     // 主动关闭 TCP 连接（使角色安全下线）
     void Close();
 
+    // 线程安全发送单条自定义测试协议命令（供内网接口调试与定时调度器调用）
+    bool SendCustomCommand(UINT cmdId, const CString& cmdText);
+
     bool IsConnected() const { return m_sock != INVALID_SOCKET; }
     int  GetLinkId() const { return m_linkId; }
 
@@ -160,6 +189,7 @@ private:
 
 private:
     SOCKET                   m_sock;
+    CRITICAL_SECTION         m_sendCs;
     CEncrypt                 m_encrypt;
     bool                     m_sendEncode;
     bool                     m_recvGroup;

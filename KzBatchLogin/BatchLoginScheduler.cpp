@@ -1,9 +1,11 @@
 ﻿#include "stdafx.h"
 #include "BatchLoginScheduler.h"
+#include "ClientGuiLoginExecutor.h"
 #include <process.h>
 
 BatchLoginScheduler::BatchLoginScheduler()
     : m_notifyHwnd(NULL)
+    , m_monitorHwnd(NULL)
     , m_pExecutorFactory(&m_defaultFactory)
     , m_hLoginSemaphore(NULL)
     , m_hCoordinatorThread(NULL)
@@ -32,6 +34,191 @@ void BatchLoginScheduler::SetNotifyHwnd(HWND hWnd)
     m_notifyHwnd = hWnd;
 }
 
+void BatchLoginScheduler::SetMonitorHwnd(HWND hWnd)
+{
+    ::EnterCriticalSection(&m_cs);
+    m_monitorHwnd = hWnd;
+    ::LeaveCriticalSection(&m_cs);
+}
+
+void BatchLoginScheduler::GetOnlineAccounts(std::vector<OnlineAccountBrief>& outOnline)
+{
+    outOnline.clear();
+    ::EnterCriticalSection(&m_cs);
+    for (size_t i = 0; i < m_sessions.size(); ++i)
+    {
+        if (m_sessions[i]->pOnlineExecutor != NULL)
+        {
+            OnlineAccountBrief brief;
+            brief.accountId = m_sessions[i]->account.id;
+            brief.displayLabel.Format(_T("%s (%s)"),
+                static_cast<LPCTSTR>(m_sessions[i]->account.account),
+                static_cast<LPCTSTR>(m_sessions[i]->account.roleName));
+            outOnline.push_back(brief);
+        }
+    }
+    ::LeaveCriticalSection(&m_cs);
+}
+
+bool BatchLoginScheduler::SendDebugCommand(int targetAccountId, UINT cmdId, const CString& cmdText, int& outSentCount, CString& outErrMsg)
+{
+    outSentCount = 0;
+    if (cmdText.IsEmpty())
+    {
+        outErrMsg = _T("测试命令内容不能为空。");
+        return false;
+    }
+
+    ::EnterCriticalSection(&m_cs);
+    for (size_t i = 0; i < m_sessions.size(); ++i)
+    {
+        SessionEntry* pEntry = m_sessions[i];
+        if (pEntry->pOnlineExecutor == NULL)
+        {
+            continue;
+        }
+        if (targetAccountId != 0 && pEntry->account.id != targetAccountId)
+        {
+            continue;
+        }
+        if (pEntry->pOnlineExecutor->SendCustomCommand(cmdId, cmdText))
+        {
+            ++outSentCount;
+        }
+    }
+    ::LeaveCriticalSection(&m_cs);
+
+    if (outSentCount == 0)
+    {
+        outErrMsg = _T("当前没有符合条件的在线测试账号。");
+        return false;
+    }
+
+    CString logMsg;
+    logMsg.Format(_T("[内网调试发包] 已向 %d 个在线会话发送 Cmd=%u: %s"),
+        outSentCount, cmdId, static_cast<LPCTSTR>(cmdText));
+    PostLogMessage(logMsg);
+    return true;
+}
+
+bool BatchLoginScheduler::TriggerRoleActions(
+    int targetAccountId,
+    const CString& overrideScenario,
+    int& outTriggered,
+    CString& outErrMsg)
+{
+    outTriggered = 0;
+    CString lastErr;
+
+    ::EnterCriticalSection(&m_cs);
+    for (size_t i = 0; i < m_sessions.size(); ++i)
+    {
+        SessionEntry* pEntry = m_sessions[i];
+        if (pEntry->pOnlineExecutor == NULL)
+        {
+            continue;
+        }
+        if (targetAccountId != 0 && pEntry->account.id != targetAccountId)
+        {
+            continue;
+        }
+
+        CString scenario = overrideScenario.IsEmpty() ? pEntry->workflow.defaultParam : overrideScenario;
+        scenario.Trim();
+        if (scenario.IsEmpty())
+        {
+            if (targetAccountId != 0)
+            {
+                lastErr = _T("该角色未配置可执行的剧本名称，请先在“流程设置”中配置。");
+            }
+            continue;
+        }
+
+        CString oneErr;
+        if (pEntry->pOnlineExecutor->TriggerRoleAction(scenario, oneErr))
+        {
+            ++outTriggered;
+        }
+        else if (!oneErr.IsEmpty())
+        {
+            lastErr = oneErr;
+        }
+    }
+    ::LeaveCriticalSection(&m_cs);
+
+    if (outTriggered == 0)
+    {
+        outErrMsg = lastErr.IsEmpty() ? _T("当前没有符合条件的在线客户端角色（或未配置剧本）。") : lastErr;
+        return false;
+    }
+    return true;
+}
+
+int BatchLoginScheduler::StopRoleActions(int targetAccountId)
+{
+    int stopped = 0;
+    ::EnterCriticalSection(&m_cs);
+    for (size_t i = 0; i < m_sessions.size(); ++i)
+    {
+        SessionEntry* pEntry = m_sessions[i];
+        if (pEntry->pOnlineExecutor == NULL)
+        {
+            continue;
+        }
+        if (targetAccountId != 0 && pEntry->account.id != targetAccountId)
+        {
+            continue;
+        }
+        pEntry->pOnlineExecutor->StopRoleAction();
+        ++stopped;
+    }
+    ::LeaveCriticalSection(&m_cs);
+    return stopped;
+}
+
+void BatchLoginScheduler::UpdateSessionWorkflow(int accountId, const RoleWorkflow& wf)
+{
+    ::EnterCriticalSection(&m_cs);
+    for (size_t i = 0; i < m_sessions.size(); ++i)
+    {
+        if (m_sessions[i]->account.id == accountId)
+        {
+            m_sessions[i]->workflow = wf;
+            if (m_sessions[i]->pOnlineExecutor != NULL)
+            {
+                m_sessions[i]->pOnlineExecutor->UpdateRoleWorkflow(wf);
+            }
+            break;
+        }
+    }
+    ::LeaveCriticalSection(&m_cs);
+}
+
+bool BatchLoginScheduler::IsAccountOnline(int accountId)
+{
+    bool online = false;
+    ::EnterCriticalSection(&m_cs);
+    for (size_t i = 0; i < m_sessions.size(); ++i)
+    {
+        if (m_sessions[i]->account.id == accountId && m_sessions[i]->pOnlineExecutor != NULL)
+        {
+            online = true;
+            break;
+        }
+    }
+    ::LeaveCriticalSection(&m_cs);
+    return online;
+}
+
+void BatchLoginScheduler::GetCurrentStats(BatchStatsNotify& outStats) const
+{
+    outStats.totalCount   = static_cast<int>(::InterlockedCompareExchange(const_cast<volatile LONG*>(&m_totalCount), 0, 0));
+    outStats.onlineCount  = static_cast<int>(::InterlockedCompareExchange(const_cast<volatile LONG*>(&m_onlineCount), 0, 0));
+    outStats.successCount = static_cast<int>(::InterlockedCompareExchange(const_cast<volatile LONG*>(&m_successCount), 0, 0));
+    outStats.failedCount  = static_cast<int>(::InterlockedCompareExchange(const_cast<volatile LONG*>(&m_failedCount), 0, 0));
+    outStats.offlineCount = static_cast<int>(::InterlockedCompareExchange(const_cast<volatile LONG*>(&m_offlineCount), 0, 0));
+}
+
 void BatchLoginScheduler::SetExecutorFactory(ILoginExecutorFactory* pFactory)
 {
     m_pExecutorFactory = (pFactory != NULL) ? pFactory : &m_defaultFactory;
@@ -45,6 +232,7 @@ bool BatchLoginScheduler::IsRunning() const
 bool BatchLoginScheduler::StartBatch(
     const std::vector<AccountItem>& accountsToLogin,
     const AppConfig& config,
+    const RoleWorkflowStore& workflowStore,
     CString& outErrMsg)
 {
     if (IsRunning())
@@ -59,10 +247,23 @@ bool BatchLoginScheduler::StartBatch(
         return false;
     }
 
-    if (config.gameServerIp.IsEmpty() || config.gameServerPort <= 0)
+    if (config.runMode == RUN_MODE_CLIENT_GUI)
     {
-        outErrMsg = _T("请先在区服列表中选择目标服务器。");
-        return false;
+        CString exePath = config.clientExePath;
+        exePath.Trim();
+        if (exePath.IsEmpty() || ::GetFileAttributes(exePath) == INVALID_FILE_ATTRIBUTES)
+        {
+            outErrMsg = _T("请先选择有效的游戏客户端程序 (ClientGUI_r.exe)。");
+            return false;
+        }
+    }
+    else
+    {
+        if (config.gameServerIp.IsEmpty() || config.gameServerPort <= 0)
+        {
+            outErrMsg = _T("请先在区服列表中选择目标服务器。");
+            return false;
+        }
     }
 
     // 清理上次已完成线程句柄
@@ -102,6 +303,7 @@ bool BatchLoginScheduler::StartBatch(
         SessionEntry* pEntry = new SessionEntry();
         pEntry->pScheduler      = this;
         pEntry->account         = accountsToLogin[i];
+        pEntry->workflow        = workflowStore.GetWorkflow(RoleWorkflowStore::MakeRoleKey(accountsToLogin[i]));
         pEntry->orderIndex      = i;
         pEntry->localCancelFlag = 0;
         pEntry->hThread         = NULL;
@@ -205,6 +407,29 @@ void BatchLoginScheduler::OnStageChanged(int accountId, LoginStatus status, int 
     PostItemStatus(accountId, status, linkId, serverAddr, detail);
 }
 
+void BatchLoginScheduler::OnDebugPacket(const CString& account, UINT cmdId, const CString& summary)
+{
+    HWND hMon = NULL;
+    ::EnterCriticalSection(&m_cs);
+    hMon = m_monitorHwnd;
+    ::LeaveCriticalSection(&m_cs);
+
+    if (hMon == NULL || !::IsWindow(hMon))
+    {
+        return;
+    }
+
+    CString* pLine = new CString();
+    pLine->Format(_T("[%s] Cmd=%u | %s"),
+        static_cast<LPCTSTR>(account),
+        cmdId,
+        static_cast<LPCTSTR>(summary));
+    if (!::PostMessage(hMon, WM_APP_DEBUG_PACKET, 0, reinterpret_cast<LPARAM>(pLine)))
+    {
+        delete pLine;
+    }
+}
+
 unsigned __stdcall BatchLoginScheduler::CoordinatorThreadProc(void* pParam)
 {
     BatchLoginScheduler* pSelf = reinterpret_cast<BatchLoginScheduler*>(pParam);
@@ -229,11 +454,22 @@ void BatchLoginScheduler::RunCoordinator()
 {
     CString serverLabel = m_config.gameServerName.IsEmpty() ? _T("目标服务器") : m_config.gameServerName;
     CString startLog;
-    startLog.Format(_T("=== 开始批量登录：目标 [%s]，账号数 %d，间隔 %d ms，保持在线=%s ==="),
-        static_cast<LPCTSTR>(serverLabel),
-        static_cast<int>(m_totalCount),
-        m_config.loginIntervalMs,
-        m_config.keepOnline ? _T("是") : _T("否"));
+    if (m_config.runMode == RUN_MODE_CLIENT_GUI)
+    {
+        startLog.Format(_T("=== 开始批量启动客户端：目标 [%s]，账号数 %d，间隔 %d ms，托管进程=%s ==="),
+            static_cast<LPCTSTR>(serverLabel),
+            static_cast<int>(m_totalCount),
+            m_config.loginIntervalMs,
+            m_config.keepOnline ? _T("是") : _T("否"));
+    }
+    else
+    {
+        startLog.Format(_T("=== 开始批量协议登录：目标 [%s]，账号数 %d，间隔 %d ms，保持在线=%s ==="),
+            static_cast<LPCTSTR>(serverLabel),
+            static_cast<int>(m_totalCount),
+            m_config.loginIntervalMs,
+            m_config.keepOnline ? _T("是") : _T("否"));
+    }
     PostLogMessage(startLog);
     PostStatsUpdate();
 
@@ -276,6 +512,7 @@ void BatchLoginScheduler::RunSession(SessionEntry* pEntry)
     LoginContext ctx;
     ctx.account       = pEntry->account;
     ctx.config        = m_config;
+    ctx.workflow      = pEntry->workflow;
     ctx.pGlobalCancel = &m_globalCancelFlag;
     ctx.pLocalCancel  = &pEntry->localCancelFlag;
     ctx.pCallback     = this;
@@ -333,7 +570,10 @@ void BatchLoginScheduler::RunSession(SessionEntry* pEntry)
         return;
     }
 
-    ILoginExecutor* pExecutor = m_pExecutorFactory->Create();
+    const bool isClientMode = (m_config.runMode == RUN_MODE_CLIENT_GUI);
+    ILoginExecutor* pExecutor = isClientMode
+        ? static_cast<ILoginExecutor*>(new ClientGuiLoginExecutor())
+        : m_pExecutorFactory->Create();
     if (pExecutor == NULL)
     {
         ::ReleaseSemaphore(m_hLoginSemaphore, 1, NULL);
@@ -347,21 +587,24 @@ void BatchLoginScheduler::RunSession(SessionEntry* pEntry)
     CString errMsg;
     bool ok = false;
 
-    // 3. 连接 + 握手 + QueryID
-    PostItemStatus(ctx.account.id, LOGIN_STATUS_CONNECTING, 0, serverAddr, _T("连接握手..."));
+    // 3. 连接握手 / 启动客户端并等待选服界面
+    PostItemStatus(ctx.account.id, LOGIN_STATUS_CONNECTING, 0, serverAddr,
+        isClientMode ? _T("启动客户端/选服...") : _T("连接握手..."));
     ok = pExecutor->ConnectAndInit(ctx, linkId, errMsg);
 
     // 4. 提交账号密码
     if (ok && !ctx.IsCancelled())
     {
-        PostItemStatus(ctx.account.id, LOGIN_STATUS_LOGGING_IN, linkId, serverAddr, _T("账号认证中..."));
+        PostItemStatus(ctx.account.id, LOGIN_STATUS_LOGGING_IN, linkId, serverAddr,
+            isClientMode ? _T("填账密登录中...") : _T("账号认证中..."));
         ok = pExecutor->SubmitAccountPassword(ctx, errMsg);
     }
 
-    // 5. 查询账号下角色列表
+    // 5. 查询账号下角色列表 / 等待选角界面加载
     if (ok && !ctx.IsCancelled())
     {
-        PostItemStatus(ctx.account.id, LOGIN_STATUS_SELECTING_ROLE, linkId, serverAddr, _T("读取角色列表..."));
+        PostItemStatus(ctx.account.id, LOGIN_STATUS_SELECTING_ROLE, linkId, serverAddr,
+            isClientMode ? _T("等待选角界面...") : _T("读取角色列表..."));
         ok = pExecutor->QueryRoles(ctx, errMsg);
     }
 
@@ -369,7 +612,8 @@ void BatchLoginScheduler::RunSession(SessionEntry* pEntry)
     if (ok && !ctx.IsCancelled())
     {
         CString stepText;
-        stepText.Format(_T("进入角色[%s]..."), static_cast<LPCTSTR>(ctx.account.roleName));
+        stepText.Format(isClientMode ? _T("选角[%s]进游戏...") : _T("进入角色[%s]..."),
+            static_cast<LPCTSTR>(ctx.account.roleName));
         PostItemStatus(ctx.account.id, LOGIN_STATUS_SELECTING_ROLE, linkId, serverAddr, stepText);
         ok = pExecutor->SelectRoleAndEnterGame(ctx, errMsg);
     }
@@ -411,14 +655,30 @@ void BatchLoginScheduler::RunSession(SessionEntry* pEntry)
 
     if (m_config.keepOnline)
     {
+        ::EnterCriticalSection(&m_cs);
+        pEntry->pOnlineExecutor = pExecutor;
+        ::LeaveCriticalSection(&m_cs);
+
         ::InterlockedIncrement(&m_onlineCount);
         CString onlineDetail;
-        onlineDetail.Format(_T("角色[%s]在线"), static_cast<LPCTSTR>(ctx.account.roleName));
+        if (isClientMode)
+        {
+            onlineDetail.Format(_T("PID:%d 角色[%s]已进游戏"),
+                linkId, static_cast<LPCTSTR>(ctx.account.roleName));
+        }
+        else
+        {
+            onlineDetail.Format(_T("角色[%s]在线"), static_cast<LPCTSTR>(ctx.account.roleName));
+        }
         PostItemStatus(ctx.account.id, LOGIN_STATUS_ONLINE, linkId, serverAddr, onlineDetail);
         PostStatsUpdate();
 
         CString disconnectReason;
         bool manualLogout = pExecutor->KeepOnline(ctx, disconnectReason);
+
+        ::EnterCriticalSection(&m_cs);
+        pEntry->pOnlineExecutor = NULL;
+        ::LeaveCriticalSection(&m_cs);
 
         ::InterlockedDecrement(&m_onlineCount);
         ::InterlockedIncrement(&m_offlineCount);
@@ -444,7 +704,15 @@ void BatchLoginScheduler::RunSession(SessionEntry* pEntry)
         delete pExecutor;
 
         CString okDetail;
-        okDetail.Format(_T("角色[%s]已登录并断开"), static_cast<LPCTSTR>(ctx.account.roleName));
+        if (isClientMode)
+        {
+            okDetail.Format(_T("PID:%d 角色[%s]已进游戏"),
+                linkId, static_cast<LPCTSTR>(ctx.account.roleName));
+        }
+        else
+        {
+            okDetail.Format(_T("角色[%s]已登录并断开"), static_cast<LPCTSTR>(ctx.account.roleName));
+        }
         PostItemStatus(ctx.account.id, LOGIN_STATUS_SUCCESS, linkId, serverAddr, okDetail);
         PostStatsUpdate();
     }

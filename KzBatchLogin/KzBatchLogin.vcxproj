@@ -101,6 +101,7 @@
     <ClInclude Include="AccountEditDlg.h" />
     <ClInclude Include="AccountModel.h" />
     <ClInclude Include="BatchLoginScheduler.h" />
+    <ClInclude Include="ClientGuiLoginExecutor.h" />
     <ClInclude Include="ConfigManager.h" />
     <ClInclude Include="CustomLoginExecutor.h" />
     <ClInclude Include="GameWindowFinder.h" />
@@ -113,6 +114,9 @@
     <ClInclude Include="NetProto\Rijndael.h" />
     <ClInclude Include="NetProto\XOR256.h" />
     <ClInclude Include="Resource.h" />
+    <ClInclude Include="RoleActionRunner.h" />
+    <ClInclude Include="RoleWorkflow.h" />
+    <ClInclude Include="RoleWorkflowDlg.h" />
     <ClInclude Include="stdafx.h" />
     <ClInclude Include="targetver.h" />
     <ClInclude Include="ToolAuthClient.h" />
@@ -129,12 +133,16 @@
   <ItemGroup>
     <ClCompile Include="AccountEditDlg.cpp" />
     <ClCompile Include="BatchLoginScheduler.cpp" />
+    <ClCompile Include="ClientGuiLoginExecutor.cpp" />
     <ClCompile Include="ConfigManager.cpp" />
     <ClCompile Include="CustomLoginExecutor.cpp" />
     <ClCompile Include="GameWindowFinder.cpp" />
     <ClCompile Include="KzBatchLogin.cpp" />
     <ClCompile Include="KzBatchLoginDlg.cpp" />
     <ClCompile Include="KzProtocolClient.cpp" />
+    <ClCompile Include="RoleActionRunner.cpp" />
+    <ClCompile Include="RoleWorkflow.cpp" />
+    <ClCompile Include="RoleWorkflowDlg.cpp" />
     <ClCompile Include="ToolAuthClient.cpp" />
     <ClCompile Include="ToolLoginDlg.cpp" />
     <ClCompile Include="NetProto\BlowFish.cpp">

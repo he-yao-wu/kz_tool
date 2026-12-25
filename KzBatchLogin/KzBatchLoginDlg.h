@@ -2,6 +2,7 @@
 
 #include "Resource.h"
 #include "AccountModel.h"
+#include "RoleWorkflow.h"
 #include "BatchLoginScheduler.h"
 #include "KzProtocolClient.h"
 #include "ToolAuthClient.h"
@@ -30,13 +31,16 @@ protected:
     afx_msg void OnDestroy();
 
     // 服务器与配置
+    afx_msg void OnCbnSelchangeComboRunMode();
+    afx_msg void OnBnClickedBrowseClient();
     afx_msg void OnCbnSelchangeComboServers();
     afx_msg void OnBnClickedSaveConfig();
     afx_msg void OnBnClickedShowPwd();
 
-    // 账号列表管理
+    // 账号列表管理与角色流程编排
     afx_msg void OnBnClickedAdd();
     afx_msg void OnBnClickedEdit();
+    afx_msg void OnBnClickedRoleWorkflow();
     afx_msg void OnBnClickedDelete();
     afx_msg void OnBnClickedMoveUp();
     afx_msg void OnBnClickedMoveDown();
@@ -76,6 +80,7 @@ private:
 
     void InitAccountListCtrl();
     void ApplyConfigToUI();
+    void UpdateRunModeUI();
     bool CollectConfigFromUI(AppConfig& outConfig);
 
     void RefreshAccountList(int selectIndex = -1);
@@ -91,11 +96,13 @@ private:
 private:
     HICON                       m_hIcon;
     CListCtrl                   m_listAccounts;
+    CComboBox                   m_comboRunMode;
     CComboBox                   m_comboServers;
     CEdit                       m_editLog;
 
     AppConfig                   m_config;
     std::vector<AccountItem>    m_accounts;
+    RoleWorkflowStore           m_workflowStore;
     std::vector<KzServerEntry>  m_serverList;
     BatchLoginScheduler         m_scheduler;
 

@@ -2,6 +2,7 @@
 #include "KzBatchLogin.h"
 #include "KzBatchLoginDlg.h"
 #include "AccountEditDlg.h"
+#include "RoleWorkflowDlg.h"
 #include "ConfigManager.h"
 #include <process.h>
 
@@ -53,6 +54,7 @@ namespace
         COL_ACCOUNT,
         COL_PASSWORD,
         COL_ROLENAME,
+        COL_ACTION,
         COL_SERVER,
         COL_STATUS,
         COL_REMARK
@@ -80,6 +82,7 @@ void CKzBatchLoginDlg::DoDataExchange(CDataExchange* pDX)
 {
     CDialog::DoDataExchange(pDX);
     DDX_Control(pDX, IDC_LIST_ACCOUNTS, m_listAccounts);
+    DDX_Control(pDX, IDC_COMBO_RUN_MODE, m_comboRunMode);
     DDX_Control(pDX, IDC_COMBO_SERVERS, m_comboServers);
     DDX_Control(pDX, IDC_EDIT_LOG, m_editLog);
 }
@@ -91,12 +94,15 @@ BEGIN_MESSAGE_MAP(CKzBatchLoginDlg, CDialog)
     ON_WM_CLOSE()
     ON_WM_DESTROY()
 
+    ON_CBN_SELCHANGE(IDC_COMBO_RUN_MODE, &CKzBatchLoginDlg::OnCbnSelchangeComboRunMode)
+    ON_BN_CLICKED(IDC_BTN_BROWSE_CLIENT, &CKzBatchLoginDlg::OnBnClickedBrowseClient)
     ON_CBN_SELCHANGE(IDC_COMBO_SERVERS, &CKzBatchLoginDlg::OnCbnSelchangeComboServers)
     ON_BN_CLICKED(IDC_BTN_SAVE_CONFIG, &CKzBatchLoginDlg::OnBnClickedSaveConfig)
     ON_BN_CLICKED(IDC_CHK_SHOW_PWD, &CKzBatchLoginDlg::OnBnClickedShowPwd)
 
     ON_BN_CLICKED(IDC_BTN_ADD, &CKzBatchLoginDlg::OnBnClickedAdd)
     ON_BN_CLICKED(IDC_BTN_EDIT, &CKzBatchLoginDlg::OnBnClickedEdit)
+    ON_BN_CLICKED(IDC_BTN_ROLE_WORKFLOW, &CKzBatchLoginDlg::OnBnClickedRoleWorkflow)
     ON_BN_CLICKED(IDC_BTN_DELETE, &CKzBatchLoginDlg::OnBnClickedDelete)
     ON_BN_CLICKED(IDC_BTN_MOVE_UP, &CKzBatchLoginDlg::OnBnClickedMoveUp)
     ON_BN_CLICKED(IDC_BTN_MOVE_DOWN, &CKzBatchLoginDlg::OnBnClickedMoveDown)
@@ -131,10 +137,15 @@ BOOL CKzBatchLoginDlg::OnInitDialog()
 
     InitAccountListCtrl();
 
+    m_comboRunMode.ResetContent();
+    m_comboRunMode.AddString(_T("启动客户端(自动进游戏)"));
+    m_comboRunMode.AddString(_T("协议直连(无客户端)"));
+
     ConfigManager::LoadAppConfig(m_config);
     ApplyConfigToUI();
 
     ConfigManager::LoadAccounts(m_accounts);
+    m_workflowStore.Load();
     m_nextAccountId = 1;
     for (size_t i = 0; i < m_accounts.size(); ++i)
     {
@@ -201,6 +212,7 @@ void CKzBatchLoginDlg::OnClose()
         ConfigManager::SaveAppConfig(m_config);
     }
     ConfigManager::SaveAccounts(m_accounts);
+    m_workflowStore.Save();
 
     CDialog::EndDialog(IDCANCEL);
 }
@@ -553,17 +565,24 @@ void CKzBatchLoginDlg::InitAccountListCtrl()
     m_listAccounts.SetExtendedStyle(
         LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES | LVS_EX_CHECKBOXES | LVS_EX_DOUBLEBUFFER);
 
-    m_listAccounts.InsertColumn(COL_INDEX,    _T("序号"),             LVCFMT_LEFT, 52);
-    m_listAccounts.InsertColumn(COL_ACCOUNT,  _T("账号"),             LVCFMT_LEFT, 108);
-    m_listAccounts.InsertColumn(COL_PASSWORD, _T("密码"),             LVCFMT_LEFT, 86);
-    m_listAccounts.InsertColumn(COL_ROLENAME, _T("角色名"),           LVCFMT_LEFT, 105);
-    m_listAccounts.InsertColumn(COL_SERVER,   _T("目标服务器"),       LVCFMT_LEFT, 138);
-    m_listAccounts.InsertColumn(COL_STATUS,   _T("登录状态"),         LVCFMT_LEFT, 160);
-    m_listAccounts.InsertColumn(COL_REMARK,   _T("备注"),             LVCFMT_LEFT, 88);
+    m_listAccounts.InsertColumn(COL_INDEX,    _T("序号"),             LVCFMT_LEFT, 48);
+    m_listAccounts.InsertColumn(COL_ACCOUNT,  _T("账号"),             LVCFMT_LEFT, 96);
+    m_listAccounts.InsertColumn(COL_PASSWORD, _T("密码"),             LVCFMT_LEFT, 68);
+    m_listAccounts.InsertColumn(COL_ROLENAME, _T("角色名"),           LVCFMT_LEFT, 92);
+    m_listAccounts.InsertColumn(COL_ACTION,   _T("角色流程摘要"),     LVCFMT_LEFT, 152);
+    m_listAccounts.InsertColumn(COL_SERVER,   _T("目标服务器"),       LVCFMT_LEFT, 118);
+    m_listAccounts.InsertColumn(COL_STATUS,   _T("登录状态"),         LVCFMT_LEFT, 156);
+    m_listAccounts.InsertColumn(COL_REMARK,   _T("备注"),             LVCFMT_LEFT, 76);
 }
 
 void CKzBatchLoginDlg::ApplyConfigToUI()
 {
+    int modeSel = (m_config.runMode == RUN_MODE_PROTOCOL) ? 1 : 0;
+    if (::IsWindow(m_comboRunMode.GetSafeHwnd()))
+    {
+        m_comboRunMode.SetCurSel(modeSel);
+    }
+    SetDlgItemText(IDC_EDIT_CLIENT_EXE, m_config.clientExePath);
     SetDlgItemText(IDC_EDIT_SERVER_NAME, m_config.gameServerName);
     SetDlgItemInt(IDC_EDIT_INTERVAL, m_config.loginIntervalMs, FALSE);
     SetDlgItemInt(IDC_EDIT_TIMEOUT, m_config.stepTimeoutMs, FALSE);
@@ -579,11 +598,59 @@ void CKzBatchLoginDlg::ApplyConfigToUI()
     {
         pChkPwd->SetCheck(m_config.showPassword ? BST_CHECKED : BST_UNCHECKED);
     }
+
+    CButton* pChkAutoAct = static_cast<CButton*>(GetDlgItem(IDC_CHK_AUTO_ROLE_ACT));
+    if (pChkAutoAct != NULL)
+    {
+        pChkAutoAct->SetCheck(m_config.autoRunRoleAction ? BST_CHECKED : BST_UNCHECKED);
+    }
+
+    UpdateRunModeUI();
+}
+
+void CKzBatchLoginDlg::UpdateRunModeUI()
+{
+    bool isClientMode = (m_config.runMode == RUN_MODE_CLIENT_GUI);
+    bool isRunning = m_scheduler.IsRunning();
+
+    CWnd* pEditExe = GetDlgItem(IDC_EDIT_CLIENT_EXE);
+    if (pEditExe != NULL)
+    {
+        pEditExe->EnableWindow(isClientMode && !isRunning);
+    }
+    CWnd* pBtnBrowse = GetDlgItem(IDC_BTN_BROWSE_CLIENT);
+    if (pBtnBrowse != NULL)
+    {
+        pBtnBrowse->EnableWindow(isClientMode && !isRunning);
+    }
+
+    CWnd* pChkAutoAct = GetDlgItem(IDC_CHK_AUTO_ROLE_ACT);
+    if (pChkAutoAct != NULL)
+    {
+        pChkAutoAct->EnableWindow(isClientMode && !isRunning);
+    }
+
+    CWnd* pBtnWf = GetDlgItem(IDC_BTN_ROLE_WORKFLOW);
+    if (pBtnWf != NULL)
+    {
+        pBtnWf->EnableWindow(isClientMode);
+    }
+
+    SetDlgItemText(IDC_CHK_KEEP_ONLINE, isClientMode ? _T("托管进程(可一键关闭)") : _T("保持在线(心跳)"));
+    SetDlgItemText(IDC_BTN_START_LOGIN, isClientMode ? _T("批量启动客户端") : _T("开始批量登录"));
+    SetDlgItemText(IDC_BTN_STOP_LOGIN,  isClientMode ? _T("全部关闭/停止") : _T("全部下线/停止"));
+    SetDlgItemText(IDC_BTN_LOGOUT_ONE,  isClientMode ? _T("关闭选中") : _T("下线选中"));
 }
 
 bool CKzBatchLoginDlg::CollectConfigFromUI(AppConfig& outConfig)
 {
     outConfig = m_config;
+
+    int modeSel = ::IsWindow(m_comboRunMode.GetSafeHwnd()) ? m_comboRunMode.GetCurSel() : 0;
+    outConfig.runMode = (modeSel == 1) ? RUN_MODE_PROTOCOL : RUN_MODE_CLIENT_GUI;
+
+    GetDlgItemText(IDC_EDIT_CLIENT_EXE, outConfig.clientExePath);
+    outConfig.clientExePath.Trim();
 
     // 选服 IP、端口与渠道均在程序内部维护，界面不暴露
     outConfig.selectServerIp   = DEFAULT_SELECT_SERVER_IP;
@@ -611,6 +678,9 @@ bool CKzBatchLoginDlg::CollectConfigFromUI(AppConfig& outConfig)
 
     CButton* pChkPwd = static_cast<CButton*>(GetDlgItem(IDC_CHK_SHOW_PWD));
     outConfig.showPassword = (pChkPwd != NULL && pChkPwd->GetCheck() == BST_CHECKED);
+
+    CButton* pChkAutoAct = static_cast<CButton*>(GetDlgItem(IDC_CHK_AUTO_ROLE_ACT));
+    outConfig.autoRunRoleAction = (pChkAutoAct != NULL && pChkAutoAct->GetCheck() == BST_CHECKED);
 
     return true;
 }
@@ -659,6 +729,8 @@ void CKzBatchLoginDlg::UpdateAccountRow(int rowIndex)
     m_listAccounts.SetItemText(rowIndex, COL_ACCOUNT, item.account);
     m_listAccounts.SetItemText(rowIndex, COL_PASSWORD, m_config.showPassword ? item.password : _T("******"));
     m_listAccounts.SetItemText(rowIndex, COL_ROLENAME, item.roleName);
+    RoleWorkflow wf = m_workflowStore.GetWorkflow(RoleWorkflowStore::MakeRoleKey(item));
+    m_listAccounts.SetItemText(rowIndex, COL_ACTION, RoleWorkflowStore::FormatSummary(wf));
 
     CString strServer = item.serverAddr.IsEmpty() ? _T("-") : item.serverAddr;
     m_listAccounts.SetItemText(rowIndex, COL_SERVER, strServer);
@@ -699,6 +771,9 @@ int CKzBatchLoginDlg::GetSelectedListIndex() const
 void CKzBatchLoginDlg::SetRunningStateUI(bool isRunning)
 {
     const UINT disableWhileRunning[] = {
+        IDC_COMBO_RUN_MODE,
+        IDC_EDIT_CLIENT_EXE,
+        IDC_BTN_BROWSE_CLIENT,
         IDC_COMBO_SERVERS,
         IDC_EDIT_INTERVAL,
         IDC_EDIT_TIMEOUT,
@@ -735,6 +810,8 @@ void CKzBatchLoginDlg::SetRunningStateUI(bool isRunning)
     {
         pLogoutOneBtn->EnableWindow(isRunning);
     }
+
+    UpdateRunModeUI();
 }
 
 void CKzBatchLoginDlg::AppendLog(const CString& text)
@@ -796,6 +873,29 @@ int CKzBatchLoginDlg::AllocateAccountId()
     return m_nextAccountId++;
 }
 
+void CKzBatchLoginDlg::OnCbnSelchangeComboRunMode()
+{
+    int sel = m_comboRunMode.GetCurSel();
+    m_config.runMode = (sel == 1) ? RUN_MODE_PROTOCOL : RUN_MODE_CLIENT_GUI;
+    UpdateRunModeUI();
+}
+
+void CKzBatchLoginDlg::OnBnClickedBrowseClient()
+{
+    CFileDialog fileDlg(TRUE, _T("exe"), _T("ClientGUI_r.exe"),
+        OFN_FILEMUSTEXIST | OFN_HIDEREADONLY,
+        _T("游戏客户端程序 (ClientGUI_r.exe;*.exe)|ClientGUI_r.exe;*.exe|所有文件 (*.*)|*.*||"), this);
+    if (fileDlg.DoModal() != IDOK)
+    {
+        return;
+    }
+
+    m_config.clientExePath = fileDlg.GetPathName();
+    SetDlgItemText(IDC_EDIT_CLIENT_EXE, m_config.clientExePath);
+    ConfigManager::SaveAppConfig(m_config);
+    AppendLog(_T("已选择客户端路径：") + m_config.clientExePath);
+}
+
 void CKzBatchLoginDlg::OnCbnSelchangeComboServers()
 {
     int sel = m_comboServers.GetCurSel();
@@ -818,10 +918,11 @@ void CKzBatchLoginDlg::OnBnClickedSaveConfig()
     ApplyConfigToUI();
     bool ok1 = ConfigManager::SaveAppConfig(m_config);
     bool ok2 = ConfigManager::SaveAccounts(m_accounts);
-    if (ok1 && ok2)
+    bool ok3 = m_workflowStore.Save();
+    if (ok1 && ok2 && ok3)
     {
-        AppendLog(_T("配置与账号列表已保存。"));
-        SetDlgItemText(IDC_STATIC_PROGRESS, _T("配置与账号列表已保存。"));
+        AppendLog(_T("配置、账号列表与角色流程已保存。"));
+        SetDlgItemText(IDC_STATIC_PROGRESS, _T("配置、账号与流程已保存。"));
     }
     else
     {
@@ -838,6 +939,70 @@ void CKzBatchLoginDlg::OnBnClickedShowPwd()
     {
         UpdateAccountRow(i);
     }
+}
+
+void CKzBatchLoginDlg::OnBnClickedRoleWorkflow()
+{
+    int idx = GetSelectedListIndex();
+    if (idx < 0 || static_cast<size_t>(idx) >= m_accounts.size())
+    {
+        AfxMessageBox(_T("请先在账号列表中选中要配置流程的角色行。"), MB_ICONINFORMATION);
+        return;
+    }
+
+    const AccountItem& acc = m_accounts[idx];
+    CString roleKey = RoleWorkflowStore::MakeRoleKey(acc);
+    RoleWorkflow currentWf = m_workflowStore.GetWorkflow(roleKey);
+
+    std::vector<CString> otherCheckedKeys;
+    std::vector<int> otherCheckedIndices;
+    for (size_t i = 0; i < m_accounts.size(); ++i)
+    {
+        if (static_cast<int>(i) != idx && m_accounts[i].enabled)
+        {
+            otherCheckedKeys.push_back(RoleWorkflowStore::MakeRoleKey(m_accounts[i]));
+            otherCheckedIndices.push_back(static_cast<int>(i));
+        }
+    }
+
+    CRoleWorkflowDlg dlg(this);
+    dlg.InitContext(acc, currentWf, &m_scheduler, !otherCheckedKeys.empty());
+    if (dlg.DoModal() != IDOK)
+    {
+        return;
+    }
+
+    RoleWorkflow updated = dlg.GetResultWorkflow();
+    m_workflowStore.SetWorkflow(updated);
+    m_scheduler.UpdateSessionWorkflow(acc.id, updated);
+    UpdateAccountRow(idx);
+
+    if (dlg.ShouldCopyToChecked() && !otherCheckedKeys.empty())
+    {
+        int copied = m_workflowStore.CopyWorkflowToTargets(roleKey, otherCheckedKeys);
+        for (size_t i = 0; i < otherCheckedIndices.size(); ++i)
+        {
+            int targetIdx = otherCheckedIndices[i];
+            RoleWorkflow targetWf = m_workflowStore.GetWorkflow(otherCheckedKeys[i]);
+            m_scheduler.UpdateSessionWorkflow(m_accounts[targetIdx].id, targetWf);
+            UpdateAccountRow(targetIdx);
+        }
+        CString copyLog;
+        copyLog.Format(_T("已保存角色[%s]的流程并复制套用到其他 %d 个已勾选角色。"),
+            static_cast<LPCTSTR>(acc.roleName.IsEmpty() ? acc.account : acc.roleName),
+            copied);
+        AppendLog(copyLog);
+    }
+    else
+    {
+        CString saveLog;
+        saveLog.Format(_T("已保存角色[%s]的流程配置：%s"),
+            static_cast<LPCTSTR>(acc.roleName.IsEmpty() ? acc.account : acc.roleName),
+            static_cast<LPCTSTR>(RoleWorkflowStore::FormatSummary(updated)));
+        AppendLog(saveLog);
+    }
+
+    m_workflowStore.Save();
 }
 
 void CKzBatchLoginDlg::OnBnClickedAdd()
@@ -1081,10 +1246,21 @@ void CKzBatchLoginDlg::OnBnClickedStartLogin()
     ConfigManager::SaveAppConfig(m_config);
     ConfigManager::SaveAccounts(m_accounts);
 
-    if (m_config.gameServerIp.IsEmpty())
+    if (m_config.runMode == RUN_MODE_CLIENT_GUI)
     {
-        AfxMessageBox(_T("区服列表尚未加载完成或未选择目标服务器，请稍候重试。"), MB_ICONWARNING);
-        return;
+        if (m_config.clientExePath.IsEmpty() || ::GetFileAttributes(m_config.clientExePath) == INVALID_FILE_ATTRIBUTES)
+        {
+            AfxMessageBox(_T("请先点击“浏览客户端...”选择游戏的 ClientGUI_r.exe 文件。"), MB_ICONWARNING);
+            return;
+        }
+    }
+    else
+    {
+        if (m_config.gameServerIp.IsEmpty())
+        {
+            AfxMessageBox(_T("区服列表尚未加载完成或未选择目标服务器，请稍候重试。"), MB_ICONWARNING);
+            return;
+        }
     }
 
     CString serverLabel = m_config.gameServerName.IsEmpty() ? _T("目标服务器") : m_config.gameServerName;
@@ -1108,8 +1284,20 @@ void CKzBatchLoginDlg::OnBnClickedStartLogin()
         return;
     }
 
+    if (m_config.runMode == RUN_MODE_CLIENT_GUI && selectedAccounts.size() > 50)
+    {
+        CString warn;
+        warn.Format(_T("游戏客户端原生单机多开上限为 50 个，当前已勾选 %u 个账号，超过 50 个的部分可能无法启动，是否继续？"),
+            static_cast<unsigned int>(selectedAccounts.size()));
+        if (AfxMessageBox(warn, MB_YESNO | MB_ICONQUESTION) != IDYES)
+        {
+            OnBnClickedResetStatus();
+            return;
+        }
+    }
+
     CString errMsg;
-    if (!m_scheduler.StartBatch(selectedAccounts, m_config, errMsg))
+    if (!m_scheduler.StartBatch(selectedAccounts, m_config, m_workflowStore, errMsg))
     {
         AfxMessageBox(errMsg, MB_ICONERROR);
         OnBnClickedResetStatus();

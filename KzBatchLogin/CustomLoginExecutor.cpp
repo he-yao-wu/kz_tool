@@ -2,17 +2,22 @@
 #include "CustomLoginExecutor.h"
 
 CustomLoginExecutor::CustomLoginExecutor()
+    : m_pCallback(NULL)
 {
 }
 
 CustomLoginExecutor::~CustomLoginExecutor()
 {
+    m_client.SetLogCallback(NULL);
     m_client.Close();
 }
 
 bool CustomLoginExecutor::ConnectAndInit(const LoginContext& ctx, int& outLinkId, CString& outErrMsg)
 {
-    outLinkId = 0;
+    outLinkId     = 0;
+    m_pCallback   = ctx.pCallback;
+    m_accountName = ctx.account.account;
+    m_client.SetLogCallback(this);
 
     CString serverLabel = ctx.config.gameServerName.IsEmpty() ? _T("目标服务器") : ctx.config.gameServerName;
     CString logMsg;
@@ -168,8 +173,30 @@ bool CustomLoginExecutor::KeepOnline(const LoginContext& ctx, CString& outDiscon
     return m_client.KeepOnlineLoop(ctx.pGlobalCancel, ctx.pLocalCancel, outDisconnectReason);
 }
 
+bool CustomLoginExecutor::SendCustomCommand(UINT cmdId, const CString& cmdText)
+{
+    return m_client.SendCustomCommand(cmdId, cmdText);
+}
+
 void CustomLoginExecutor::Disconnect(const LoginContext& ctx)
 {
     UNREFERENCED_PARAMETER(ctx);
+    m_client.SetLogCallback(NULL);
     m_client.Close();
+}
+
+void CustomLoginExecutor::OnProtocolLog(const CString& msg)
+{
+    if (m_pCallback != NULL)
+    {
+        m_pCallback->OnLog(msg);
+    }
+}
+
+void CustomLoginExecutor::OnProtocolPacket(UINT cmdId, const CString& summary)
+{
+    if (m_pCallback != NULL)
+    {
+        m_pCallback->OnDebugPacket(m_accountName, cmdId, summary);
+    }
 }
