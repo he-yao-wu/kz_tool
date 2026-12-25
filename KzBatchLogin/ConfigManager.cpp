@@ -97,7 +97,18 @@ bool ConfigManager::SaveAppConfig(const AppConfig& config, const CString& iniPat
     ::WritePrivateProfileString(_T("Client"), _T("AutoRunRoleAction"), strVal, path);
 
     ::WritePrivateProfileString(_T("Server"), _T("GameServerName"), config.gameServerName, path);
-    ::WritePrivateProfileString(_T("Server"), _T("ClientVersion"), config.clientVersion, path);
+
+    // 清理旧版本遗留在 config.ini 中的废弃键（IP/端口/渠道/并发/验证地址均已改为程序内部维护）
+    ::WritePrivateProfileString(_T("Server"), _T("SelectServerIp"), NULL, path);
+    ::WritePrivateProfileString(_T("Server"), _T("SelectServerPort"), NULL, path);
+    ::WritePrivateProfileString(_T("Server"), _T("GameServerIp"), NULL, path);
+    ::WritePrivateProfileString(_T("Server"), _T("GameServerPort"), NULL, path);
+    ::WritePrivateProfileString(_T("Server"), _T("PlateName"), NULL, path);
+    ::WritePrivateProfileString(_T("Server"), _T("ClientVersion"), NULL, path);
+    ::WritePrivateProfileString(_T("General"), _T("MaxConcurrency"), NULL, path);
+    ::WritePrivateProfileString(_T("General"), _T("WindowTitleKeyword"), NULL, path);
+    ::WritePrivateProfileString(_T("General"), _T("WindowClassName"), NULL, path);
+    ::WritePrivateProfileString(_T("Auth"), _T("ServerUrl"), NULL, path);
 
     strVal.Format(_T("%d"), config.loginIntervalMs);
     ::WritePrivateProfileString(_T("General"), _T("LoginIntervalMs"), strVal, path);
@@ -131,8 +142,9 @@ bool ConfigManager::LoadAuthSettings(CString& outServerUrl, CString& outLastAcco
 
 bool ConfigManager::SaveAuthSettings(const CString& serverUrl, const CString& lastAccount, bool remember, const CString& iniPath)
 {
+    UNREFERENCED_PARAMETER(serverUrl);
     CString path = iniPath.IsEmpty() ? GetDefaultConfigPath() : iniPath;
-    ::WritePrivateProfileString(_T("Auth"), _T("ServerUrl"), serverUrl, path);
+    ::WritePrivateProfileString(_T("Auth"), _T("ServerUrl"), NULL, path);
     ::WritePrivateProfileString(_T("Auth"), _T("LastAccount"), remember ? lastAccount : _T(""), path);
     ::WritePrivateProfileString(_T("Auth"), _T("Remember"), remember ? _T("1") : _T("0"), path);
     return true;
